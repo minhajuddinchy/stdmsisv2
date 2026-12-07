@@ -1,0 +1,13 @@
+# Student Management System (Next.js + Firebase + Vercel)
+
+## Quick setup
+1. Firebase: enable Authentication (Email/Password), Firestore, Storage.
+2. Firestore > Rules: paste `firestore.rules` and **Publish** (do this again after every update).
+3. Create admin: Authentication > Add user, copy its UID, then Firestore > create `admins/<UID>` with field `role = admin`.
+4. Copy `.env.example` to `.env.local` and fill every value. In Vercel add the same variables (SITE_URL = your Vercel link).
+5. `npm install` then `npm run dev` (local) — or push to GitHub and import in Vercel.
+6. Firebase > Authentication > Settings > Authorized domains: add your Vercel domain.
+7. Daily automation runs through `vercel.json` (09:00 Bangladesh time). Test: Vercel > Settings > Cron Jobs > Run.
+
+## Flow
+Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> Attendance / Publish / Cash flow.

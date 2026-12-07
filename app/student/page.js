@@ -1,0 +1,67 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { onAuthStateChanged, signOut, updatePassword } from 'firebase/auth';
+import { collection, doc, getDoc, updateDoc, query, where } from 'firebase/firestore';
+import { auth, db, list } from '@/lib/firebase';
+import { ymBD } from '@/lib/date';
+import { Shell, Skeleton } from '@/components/Shell';
+const ym = ymBD();
+// Google Drive share link -> direct download link
+const gd = u => { const m = String(u).match(/drive\.google\.com\/file\/d\/([\w-]+)/) || String(u).match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/); return m ? `https://drive.google.com/uc?export=download&id=${m[1]}` : u; };
+const uniq = a => [...new Map(a.map(x => [x.id, x])).values()];
+function Graph({ scores }) {
+  const m = {}; scores.forEach(s => { (m[s.month] = m[s.month] || []).push(s.marks / s.total * 100); });
+  const pts = Object.keys(m).sort().map(k => [k, Math.round(m[k].reduce((a, b) => a + b) / m[k].length)]);
+  if (!pts.length) return <p className="mut">No results yet.</p>;
+  const x = i => 30 + i * (pts.length > 1 ? 280 / (pts.length - 1) : 0), y = v => 130 - v * 1.2;
+  return <svg viewBox="0 0 340 160" width="100%"><polyline fill="none" stroke="var(--pri)" strokeWidth="3" strokeLinejoin="round" points={pts.map((p, i) => `${x(i)},${y(p[1])}`).join(' ')} />
+    {pts.map((p, i) => <g key={p[0]}><circle cx={x(i)} cy={y(p[1])} r="4" fill="var(--pri)" /><text x={x(i)} y={y(p[1]) - 9} fontSize="10" textAnchor="middle" fill="var(--tx)">{p[1]}%</text><text x={x(i)} y="152" fontSize="9" textAnchor="middle" fill="var(--mut)">{p[0]}</text></g>)}</svg>;
+}
+function Tools() {
+  const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
+  useEffect(() => { try { setTodos(JSON.parse(localStorage.todos || '[]')); } catch { } }, []);
+  useEffect(() => { if (!on) return; const i = setInterval(() => setT(x => x > 0 ? x - 1 : 0), 1000); return () => clearInterval(i); }, [on]);
+  const save = a => { setTodos(a); try { localStorage.todos = JSON.stringify(a); } catch { } };
+  return <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))' }}><div className="card"><h3>Focus timer</h3><div className="big">{String(Math.floor(t / 60)).padStart(2, '0')}:{String(t % 60).padStart(2, '0')}</div>
+    <div className="row" style={{ marginTop: 10 }}><button onClick={() => setOn(!on)}>{on ? 'Pause' : 'Start'}</button><button className="ghost" onClick={() => { setOn(false); setT(1500); }}>Reset</button></div></div>
+    <div className="card"><h3>To-do</h3><div className="row"><input value={v} onChange={e => setV(e.target.value)} placeholder="New task" onKeyDown={e => e.key === 'Enter' && v && (save([...todos, { t: v, d: false }]), setV(''))} /><button onClick={() => { if (v) { save([...todos, { t: v, d: false }]); setV(''); } }}>Add</button></div>
+      {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
+}
+export default function Student() {
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const flash = t => { setToast(t); setTimeout(() => setToast(''), 3500); };
+  useEffect(() => onAuthStateChanged(auth, async u => {
+    if (!u) return r.push('/login');
+    const me = { id: u.uid, ...(await getDoc(doc(db, 'students', u.uid))).data() }; setS(me);
+    setSeen(me.lastSeen || 0);
+    // each query is independent: one failing query no longer blanks the whole dashboard
+    const errs = [], L = p => p.catch(e => { console.error(e); errs.push(e.code || e.message); return []; });
+    const C = n => collection(db, n), mine = where('studentUid', '==', u.uid), tg = [where('all', '==', true), where('classNo', '==', me.classNo), where('batchId', '==', me.batchId)];
+    const multi = col => Promise.all(tg.map(w => L(list(query(C(col), w))))).then(r => uniq(r.flat()));
+    const [n1, n2, scores, sheets, att, rt, bt] = await Promise.all([L(list(query(C('notifications'), mine))), multi('notifications'), L(list(query(C('scores'), mine))), multi('sheets'), L(list(query(C('attendance'), mine))), L(list(query(C('routines'), where('batchId', '==', me.batchId)))), getDoc(doc(db, 'batches', me.batchId)).catch(() => ({ data: () => ({}) }))]);
+    setErr(errs.length ? [...new Set(errs)].join(', ') : '');
+    const srt = a => a.sort((x, y) => y.createdAt - x.createdAt), fresh = Date.now() - 15 * 864e5;
+    setD({ notes: srt(uniq([...n1, ...n2])).filter(n => n.createdAt > fresh), scores, sheets: srt(sheets), routine: rt[0]?.items || [], att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' });
+  }), []);
+  if (!s) return <Skeleton />;
+  const mS = d.scores.filter(x => x.month === ym), avg = mS.length ? Math.round(mS.reduce((a, x) => a + x.marks / x.total * 100, 0) / mS.length) : null;
+  const days = Object.keys(d.att).sort(), pres = days.filter(k => d.att[k]).length;
+  const unread = d.notes.filter(n => n.createdAt > seen).length;
+  const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => { setOpen(!open); if (!open && unread) { const t = Date.now(); updateDoc(doc(db, 'students', s.id), { lastSeen: t }).catch(() => { }); setTimeout(() => setSeen(t), 1500); } }}>🔔{unread > 0 && <i className="badge">{unread}</i>}</button>
+    {open && <div className="card dd">{d.notes.map(n => <p key={n.id} className={n.createdAt > seen ? 'new' : ''}>{n.text}<br /><span className="mut">{new Date(n.createdAt).toLocaleDateString()}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div>}</div>;
+  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'routine', 'attendance', 'resources', 'tools', 'password']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
+    {err && <div className="card warn"><b>Some data could not load ({err}).</b><div className="mut">Tell your admin to publish the latest Firestore rules.</div></div>}
+    {tab === 'home' && <>{s.due > 0 && <div className="card warn"><b>Due payment: {s.due} BDT</b><div className="mut">Please pay by the 6th of the month.</div></div>}
+      <div className="grid" style={{ marginTop: 12 }}><div className="card"><div className="mut">This month</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div className="card"><div className="mut">Attendance</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div className="card"><div className="mut">Due</div><div className="big">{s.due || 0}</div></div></div>
+      <div className="card"><h3>Monthly performance</h3><Graph scores={d.scores} /></div>
+      </>}
+    {tab === 'routine' && <div className="card tw"><h3>Weekly routine</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => <tr key={w}><th>{w}</th><td style={{ whiteSpace: 'normal' }}>{d.routine.filter(i => i.day === w).map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>)}</tbody></table></div>}
+    {tab === 'attendance' && <div className="card"><h3>Attendance {ym}: {pres}/{days.length}</h3><div className="bar"><i style={{ width: days.length ? pres / days.length * 100 + '%' : 0 }} /></div><div className="row" style={{ marginTop: 12 }}>{days.map(k => <span key={k} className="chip" style={{ width: 44, textAlign: 'center', padding: 6, background: d.att[k] ? 'color-mix(in srgb,var(--ok) 20%,transparent)' : 'color-mix(in srgb,var(--bad) 20%,transparent)' }}>{k}<br />{d.att[k] ? 'P' : 'A'}</span>)}</div></div>}
+    {tab === 'resources' && <div className="card"><h3>Resources</h3><input placeholder="Search lecture sheets…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
+      {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span>📄 {x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} ⬇</span></a>)}
+      {!d.sheets.length && <p className="mut">None yet.</p>}</div>}
+    {tab === 'tools' && <Tools />}
+    {tab === 'password' && <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.'); } }}>Update</button></div>}
+  </Shell>;
+}
