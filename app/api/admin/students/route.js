@@ -57,6 +57,7 @@ export async function DELETE(req) {
       for (let i = 0; i < snap.docs.length; i += 400) { const b = adminDb.batch(); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
     }
     await adminAuth.deleteUser(uid).catch(() => { });
+    await adminDb.doc(`reads/${uid}`).delete().catch(() => { });
     await adminDb.doc(`students/${uid}`).delete();
     return Response.json({ ok: true });
   } catch (e) { return fail(e); }

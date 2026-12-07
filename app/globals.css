@@ -30,3 +30,4 @@ input:focus,select:focus,textarea:focus{outline:0;border-color:var(--pri);box-sh
 .bellw{position:relative}.badge{position:absolute;top:-6px;right:-6px;background:var(--bad);color:#fff;border-radius:99px;font-size:11px;font-style:normal;min-width:18px;height:18px;display:grid;place-items:center;padding:0 4px}
 .dd{position:absolute;right:0;top:44px;width:min(340px,88vw);max-height:60vh;overflow:auto;z-index:30;margin:0}.dd p{margin:0;padding:8px 0;border-bottom:1px solid var(--bd)}.dd p.new{font-weight:600}
 .f2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:2px 8px}.f2 input,.f2 select{width:100%}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--pri);margin-right:8px}

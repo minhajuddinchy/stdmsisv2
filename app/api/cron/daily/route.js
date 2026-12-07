@@ -18,7 +18,7 @@ export async function GET(req) {
   const students = (await adminDb.collection('students').where('active', '==', true).get()).docs.map(d => ({ id: d.id, ...d.data() }));
   const log = { due: 0, report: 0, routine: 0, failed: 0, partial: false };
   const upd = (s, o) => adminDb.doc(`students/${s.id}`).update(o);
-  const note = (s, text) => adminDb.collection('notifications').add({ studentUid: s.id, batchId: null, classNo: null, all: false, text, createdAt: Date.now() });
+  const note = (s, text) => adminDb.collection('notifications').add({ studentUid: s.id, aud: s.id, title: text.slice(0, 70), body: text.length > 70 ? text : '', createdAt: Date.now() });
   const sms = async (s, kind, text) => {
     const r = await sendSMS(s.parentPhone, text), ok = smsOk(r);
     await adminDb.collection('smsLogs').add({ studentUid: s.id, kind, to: s.parentPhone, ok, res: String(r).slice(0, 200), createdAt: Date.now() });
