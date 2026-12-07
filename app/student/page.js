@@ -36,11 +36,11 @@ export default function Student() {
     const me = { id: u.uid, ...(await getDoc(doc(db, 'students', u.uid))).data() }; setS(me);
     setSeen(me.lastSeen || 0);
     // each query is independent: one failing query no longer blanks the whole dashboard
-    const errs = [], L = p => p.catch(e => { console.error(e); errs.push(e.code || e.message); return []; });
+    const errs = [], L = (n, p) => p.catch(e => { console.error(n, e); errs.push(n + ': ' + (e.code || e.message)); return []; });
     const C = n => collection(db, n), mine = where('studentUid', '==', u.uid), tg = [where('all', '==', true), where('classNo', '==', me.classNo), where('batchId', '==', me.batchId)];
-    const multi = col => Promise.all(tg.map(w => L(list(query(C(col), w))))).then(r => uniq(r.flat()));
-    const [n1, n2, scores, sheets, att, rt, bt] = await Promise.all([L(list(query(C('notifications'), mine))), multi('notifications'), L(list(query(C('scores'), mine))), multi('sheets'), L(list(query(C('attendance'), mine))), L(list(query(C('routines'), where('batchId', '==', me.batchId)))), getDoc(doc(db, 'batches', me.batchId)).catch(() => ({ data: () => ({}) }))]);
-    setErr(errs.length ? [...new Set(errs)].join(', ') : '');
+    const multi = col => Promise.all(tg.map(w => L(col, list(query(C(col), w))))).then(r => uniq(r.flat()));
+    const [n1, n2, scores, sheets, att, rt, bt] = await Promise.all([L('my-notifications', list(query(C('notifications'), mine))), multi('notifications'), L('scores', list(query(C('scores'), mine))), multi('sheets'), L('attendance', list(query(C('attendance'), mine))), L('routines', list(query(C('routines'), where('batchId', '==', me.batchId)))), getDoc(doc(db, 'batches', me.batchId)).catch(() => ({ data: () => ({}) }))]);
+    setErr(errs.length ? [...new Set(errs)].join(' · ') : '');
     const srt = a => a.sort((x, y) => y.createdAt - x.createdAt), fresh = Date.now() - 15 * 864e5;
     setD({ notes: srt(uniq([...n1, ...n2])).filter(n => n.createdAt > fresh), scores, sheets: srt(sheets), routine: rt[0]?.items || [], att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' });
   }), []);
