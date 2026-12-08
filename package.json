@@ -1,2 +1,1 @@
-{"name":"student-management","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start"},
-"dependencies":{"next":"14.2.15","react":"18.3.1","react-dom":"18.3.1","firebase":"10.14.1","firebase-admin":"12.6.0","pdf-lib":"1.17.1"}}
+{"name":"student-management","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start"},"dependencies":{"@vercel/analytics":"^2.0.1","firebase":"10.14.1","firebase-admin":"12.6.0","next":"14.2.15","pdf-lib":"1.17.1","react":"18.3.1","react-dom":"18.3.1"}}
