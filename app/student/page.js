@@ -31,9 +31,10 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
-  const loadFeed = async () => { const r = await fetch('/api/student/feed', { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets })); };
-  const flash = t => { setToast(t); setTimeout(() => setToast(''), 3500); };
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  // notifications, sheets and closed-class dates come from the server (first call also records last login)
+  const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [] })); };
+  const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
   useEffect(() => onAuthStateChanged(auth, async u => {
     if (!u) return r.push('/login');
     const me = { id: u.uid, ...(await getDoc(doc(db, 'students', u.uid))).data() }; setS(me);
@@ -41,34 +42,48 @@ export default function Student() {
     const errs = [], L = (n, p) => p.catch(e => { console.error(n, e); errs.push(n + ': ' + (e.code || e.message)); return []; });
     const C = n => collection(db, n), mine = where('studentUid', '==', u.uid);
     const [scores, att, rt, bt] = await Promise.all([L('scores', list(query(C('scores'), mine))), L('attendance', list(query(C('attendance'), mine))), L('routines', list(query(C('routines'), where('batchId', '==', me.batchId)))), getDoc(doc(db, 'batches', me.batchId)).catch(() => ({ data: () => ({}) }))]);
-    setD(x => ({ ...x, scores, routine: rt[0]?.items || [], att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' }));
-    try { await loadFeed(); } catch (e) { errs.push('notifications: ' + e.message); }
+    setD(x => ({ ...x, scores, routine: rt[0]?.items || [], routineAt: rt[0]?.updatedAt || 0, att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' }));
+    try { await loadFeed(true); } catch (e) { errs.push('notifications: ' + e.message); }
     setErr(errs.length ? [...new Set(errs)].join(' · ') : '');
   }), []);
   useEffect(() => { if (!s) return; const f = () => document.visibilityState === 'visible' && loadFeed().catch(() => { }); const i = setInterval(f, 90000); window.addEventListener('focus', f); return () => { clearInterval(i); window.removeEventListener('focus', f); }; }, [s]);
   if (!s) return <Skeleton />;
   const mS = d.scores.filter(x => x.month === ym), avg = mS.length ? Math.round(mS.reduce((a, x) => a + x.marks / x.total * 100, 0) / mS.length) : null;
   const days = Object.keys(d.att).sort(), pres = days.filter(k => d.att[k]).length;
+  // today in Bangladesh time -> used to highlight today's routine row
+  const bdNow = new Date(Date.now() + 6 * 36e5), ymdBD = bdNow.toISOString().slice(0, 10), todayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][bdNow.getUTCDay()], closedToday = d.closed.includes(ymdBD);
   const unread = d.notes.filter(n => !n.read).length;
   const markRead = async ids => { const todo = ids.filter(i => d.notes.find(n => n.id === i && !n.read)); if (!todo.length) return; setD(x => ({ ...x, notes: x.notes.map(n => todo.includes(n.id) ? { ...n, read: true } : n) })); try { await fetch('/api/student/read', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ ids: todo }) }); } catch { } };
   const openNote = n => { setNote(n); setOpen(false); markRead([n.id]); };
   const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => setOpen(!open)}>🔔{unread > 0 && <i className="badge">{unread}</i>}</button>
     {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>Notifications</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}>Mark all read</a>}</div>
-      {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}{n.title}<br /><span className="mut" style={{ fontWeight: 400 }}>{ago(n.createdAt)}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div></>}</div>;
-  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'routine', 'attendance', 'resources', 'tools', 'password']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
+      {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div></>}</div>;
+  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'results', 'attendance', 'resources', 'tools', 'password']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {err && <div className="card warn"><b>Some data could not load ({err}).</b><div className="mut">Please tell your admin if this keeps happening.</div></div>}
-    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3>{note.title}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}>Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
-    {tab === 'home' && <>{s.due > 0 && <div className="card warn"><b>Due payment: {s.due} BDT</b><div className="mut">Please pay by the 6th of the month.</div></div>}
+    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}>Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
+    {tab === 'home' && <>
+      {s.due > 0 && <div className="card warn"><b>Due payment: {s.due} BDT</b><div className="mut">Please pay by the 6th of the month.</div></div>}
+      {closedToday && <div className="card" style={{ background: '#FCE2E2', color: '#161a29' }}><b>🚫 Class is closed today</b></div>}
+      {/* routine first: today's row is yellow (#FFEE8C), red (#FCE2E2) when class is closed */}
+      <div className="card tw"><h3>Class routine</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => {
+        const items = d.routine.filter(i => i.day === w), hl = w === todayName && items.length ? (closedToday ? '#FCE2E2' : '#FFEE8C') : null, cs = hl ? { background: hl, color: '#161a29', fontWeight: 600 } : {};
+        return <tr key={w}><th style={cs}>{w}</th><td style={{ whiteSpace: 'normal', ...cs }}>{closedToday && hl ? '🚫 Closed today' : items.map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>; })}</tbody></table>
+        {d.closed.length > 0 && <p style={{ marginBottom: 0 }}>🚫 Class closed: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
+        {d.routineAt > 0 && <p className="mut" style={{ marginBottom: 0 }}>Last updated: {new Date(d.routineAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>}</div>
       <div className="grid" style={{ marginTop: 12 }}><div className="card"><div className="mut">This month</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div className="card"><div className="mut">Attendance</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div className="card"><div className="mut">Due</div><div className="big">{s.due || 0}</div></div></div>
-      <div className="card"><h3>Monthly performance</h3><Graph scores={d.scores} /></div>
-      </>}
-    {tab === 'routine' && <div className="card tw"><h3>Weekly routine</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => <tr key={w}><th>{w}</th><td style={{ whiteSpace: 'normal' }}>{d.routine.filter(i => i.day === w).map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>)}</tbody></table></div>}
+      <div className="card"><h3>Monthly performance</h3><Graph scores={d.scores} /></div></>}
+    {tab === 'results' && <>{[...d.scores].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt).map(x => <div key={x.id} className="card">
+      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><div><b>{x.title}</b><div className="mut">{[x.subject, x.date || x.month].filter(Boolean).join(' · ')}</div></div><div className="big">{Math.round(x.marks / x.total * 100)}%</div></div>
+      <div className="grid" style={{ marginTop: 10, gridTemplateColumns: 'repeat(auto-fit,minmax(96px,1fr))' }}>
+        {x.cq != null && <div><div className="mut">CQ</div><b>{x.cq}/{x.cqMax}</b></div>}{x.mcq != null && <div><div className="mut">MCQ</div><b>{x.mcq}/{x.mcqMax}</b></div>}<div><div className="mut">Total</div><b>{x.marks}/{x.total}</b></div>
+        {x.rankBatch && <div><div className="mut">Batch rank</div><b>{x.rankBatch}</b><span className="mut"> / {x.nBatch}</span></div>}{x.rankClass && <div><div className="mut">Class rank</div><b>{x.rankClass}</b><span className="mut"> / {x.nClass}</span></div>}</div></div>)}
+      {!d.scores.length && <div className="card mut">No results yet.</div>}</>}
     {tab === 'attendance' && <div className="card"><h3>Attendance {ym}: {pres}/{days.length}</h3><div className="bar"><i style={{ width: days.length ? pres / days.length * 100 + '%' : 0 }} /></div><div className="row" style={{ marginTop: 12 }}>{days.map(k => <span key={k} className="chip" style={{ width: 44, textAlign: 'center', padding: 6, background: d.att[k] ? 'color-mix(in srgb,var(--ok) 20%,transparent)' : 'color-mix(in srgb,var(--bad) 20%,transparent)' }}>{k}<br />{d.att[k] ? 'P' : 'A'}</span>)}</div></div>}
     {tab === 'resources' && <div className="card"><h3>Resources</h3><input placeholder="Search lecture sheets…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
       {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span>📄 {x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} ⬇</span></a>)}
       {!d.sheets.length && <p className="mut">None yet.</p>}</div>}
     {tab === 'tools' && <Tools />}
-    {tab === 'password' && <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.'); } }}>Update</button></div>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v5</div>
+    {tab === 'password' && <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>}
+    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v6</div>
   </Shell>;
 }

@@ -1,18 +1,21 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { collection, doc, getDoc, setDoc, addDoc, updateDoc, writeBatch, query, where, orderBy, limit, getCountFromServer, getAggregateFromServer, sum, average } from 'firebase/firestore';
+import { collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, writeBatch, query, where, orderBy, limit, getCountFromServer, getAggregateFromServer, sum, average } from 'firebase/firestore';
 import { auth, db, list } from '@/lib/firebase';
 import { ymBD, dayBD } from '@/lib/date';
 import { printHTML, esc } from '@/lib/print';
 import { Shell, Skeleton } from '@/components/Shell';
+import { dialog } from '@/lib/dialog';
 const ym = ymBD(), today = dayBD(), CLS = [6, 7, 8, 9, 10], DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const CC = { 6: '#9FBAF1', 7: '#FDFDF5', 8: '#3D568F', 9: '#EAF3B2', 10: '#D8C6FF' };
 const ink = h => { const n = parseInt(h.slice(1), 16); return .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255) > 150 ? '#161a29' : '#fff'; };
 const risk = s => s.lastPct != null && (s.lastPct < 40 || (s.prevPct != null && s.prevPct - s.lastPct >= 15) || (s.due > 0 && s.lastPct < 55));
 const B0 = { id: null, name: '', classNo: 6, start: '16:00', end: '17:30', days: {}, examDay: 'Fri', capacity: 100, admissionFee: 0, monthlyFee: 0 };
 const S0 = { name: '', phone: '', parentPhone: '', classNo: 6, batchId: '', admissionFee: 0, fee: 0, note: '', discountNote: '', password: '' }, N = v => +v || 0;
+const RF0 = () => ({ title: '', subject: '', type: 'cq', cqMax: '', mcqMax: '', date: `${ym}-${today}` }); // blank "new result" form
+const dayLabel = x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
 const chunked = async fns => { for (let i = 0; i < fns.length; i += 450) { const b = writeBatch(db); fns.slice(i, i + 450).forEach(f => f(b)); await b.commit(); } };
 const Modal = ({ onClose, children }) => <div className="modal" onMouseDown={e => e.target === e.currentTarget && onClose()}><div className="card fade">{children}</div></div>;
 export default function Admin() {
@@ -21,7 +24,9 @@ export default function Admin() {
   const [kind, setKind] = useState('result'), [tg, setTg] = useState({ scope: 'class', classNo: 6, batchId: '' }), [p, setP] = useState({ title: '', total: 100, url: '', body: '' }), [pubS, setPubS] = useState([]), [exams, setExams] = useState([]), [marks, setMarks] = useState({}), [editExam, setEditExam] = useState(null);
   const [nt, setNt] = useState({ sid: '', text: '' }), [rt, setRt] = useState(''), [att, setAtt] = useState({}), [logs, setLogs] = useState([]);
   const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ exp: 0, rec: 0 });
-  const flash = t => { setToast(t); setTimeout(() => setToast(''), 6000); };
+  // results: drafts list, the open draft (dr), save state (sv), details form (rf), batch filter, credentials dialog (cr), closed-class dates (cl)
+  const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), saveT = useRef();
+  const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 6000); }; // type: 'ok' | 'err'
   const audit = (a, d = '') => addDoc(collection(db, 'auditLogs'), { by: auth.currentUser.email, a, d, at: Date.now() });
   const S = collection(db, 'students'), count = async q => (await getCountFromServer(q)).data().count;
   const loadB = async () => { const b = await list(collection(db, 'batches')); setB(b); setBid(x => x || b[0]?.id || ''); const per = {}; await Promise.all(b.map(async x => per[x.id] = await count(query(S, where('batchId', '==', x.id), where('active', '==', true))))); setCnt({ active: await count(query(S, where('active', '==', true))), per }); };
@@ -30,10 +35,11 @@ export default function Admin() {
   useEffect(() => { if (!bid) return; loadS(); setAtt({}); getDoc(doc(db, 'routines', bid)).then(d => setRt((d.data()?.items || []).map(i => `${i.day}|${i.time}|${i.subject}`).join('\n'))); }, [bid]);
   useEffect(() => { if (tab === 'logs') list(query(collection(db, 'auditLogs'), orderBy('at', 'desc'), limit(50))).then(setLogs); }, [tab]);
   useEffect(() => { if (tab === 'batches' && batches.length) (async () => { const o = {}; await Promise.all(batches.map(async b => { const [a, at] = await Promise.all([getAggregateFromServer(query(S, where('batchId', '==', b.id)), { r: average('progress') }), getDoc(doc(db, 'attendanceDays', `${b.id}_${ym}`))]); let pr = 0, t = 0; Object.values(at.data()?.days || {}).forEach(x => { pr += x.present; t += x.total; }); o[b.id] = { res: a.data().r, att: t ? Math.round(pr / t * 100) : null }; })); setPerf(o); })(); }, [tab, batches]);
-  useEffect(() => { if (tab !== 'publish' || kind !== 'result') return; setEditExam(null); setMarks({}); (async () => { const [s, e] = await Promise.all([list(query(S, where('classNo', '==', +tg.classNo), where('active', '==', true))), list(query(collection(db, 'exams'), where('classNo', '==', +tg.classNo)))]); setPubS(s.sort((a, b) => (a.batchId + a.sid).localeCompare(b.batchId + b.sid))); setExams(e.sort((a, b) => b.createdAt - a.createdAt)); })(); }, [tab, kind, tg.classNo]);
+  // load the class roster + results whenever the Result view is opened / class changes
+  useEffect(() => { if (tab !== 'publish' || kind !== 'result') return; (async () => { const c = +tg.classNo, st = await list(query(S, where('classNo', '==', c), where('active', '==', true))); setPubS(st.sort((a, b) => (a.batchId + a.sid).localeCompare(b.batchId + b.sid))); loadResults(); })(); }, [tab, kind, tg.classNo]);
   useEffect(() => { if (tab !== 'cash flow') return; (async () => { const d = (await getDoc(doc(db, 'finance', fm))).data() || {}; setFin({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0, ...d }); const rec = (await getAggregateFromServer(query(collection(db, 'payments'), where('month', '==', fm)), { t: sum('amount') })).data().t || 0; const exp = fm === ym ? (await getAggregateFromServer(query(S, where('active', '==', true)), { t: sum('fee') })).data().t || 0 : d.expected || 0; setFx({ exp, rec }); })(); }, [tab, fm]);
   if (!ok) return <Skeleton />;
-  const bn = id => batches.find(b => b.id === id)?.name || '-', safe = fn => async (...a) => { setBusy(true); try { await fn(...a); } catch (e) { flash(e.message); } setBusy(false); };
+  const bn = id => batches.find(b => b.id === id)?.name || '-', safe = fn => async (...a) => { setBusy(true); try { await fn(...a); } catch (e) { flash(e.message, 'err'); } setBusy(false); };
   const api = async (method, body) => { const res = await fetch('/api/admin/students', { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify(body) }); const j = await res.json().catch(() => ({ error: 'Server error — check terminal' })); if (j.error) throw new Error(j.error); return j; };
   const recalc = async uid => { const sc = (await list(query(collection(db, 'scores'), where('studentUid', '==', uid)))).sort((a, b) => a.createdAt - b.createdAt).map(x => Math.round(x.marks / x.total * 100)), sm = sc.reduce((a, c) => a + c, 0); await updateDoc(doc(db, 'students', uid), { progSum: sm, progCount: sc.length, progress: sc.length ? Math.round(sm / sc.length) : null, lastPct: sc.at(-1) ?? null, prevPct: sc.at(-2) ?? null }); };
   const tf = () => ({ aud: tg.scope === 'all' ? 'all' : tg.scope === 'class' ? +tg.classNo : (tg.batchId || batches[0]?.id) }); // audience: 'all' | class number | batch id
@@ -44,38 +50,100 @@ export default function Admin() {
     Object.assign(d, { classNo: +d.classNo, capacity: N(d.capacity), admissionFee: N(d.admissionFee), monthlyFee: N(d.monthlyFee) }); let i = id;
     if (id) await updateDoc(doc(db, 'batches', id), d); else i = (await addDoc(collection(db, 'batches'), d)).id;
     const items = [...Object.entries(d.days).map(([day, subject]) => ({ day, time: `${d.start}–${d.end}`, subject: subject || 'Class' })), { day: d.examDay, time: `${d.start}–${d.end}`, subject: 'Exam' }];
-    await setDoc(doc(db, 'routines', i), { batchId: i, classNo: null, all: false, items }); audit(id ? 'edit batch' : 'add batch', d.name); setBf(null); flash('Batch saved · routine generated'); loadB();
+    await saveRoutine(i, items, !!id); // notify students only when an existing batch changes
+    audit(id ? 'edit batch' : 'add batch', d.name); setBf(null); flash('Batch saved · routine generated'); loadB();
   });
   const saveStudent = safe(async () => {
     if (!sf.name.trim() || !sf.batchId) throw new Error('Name and batch required');
     if (editId) { const { password, id, ...rest } = sf; await updateDoc(doc(db, 'students', editId), { ...rest, classNo: +sf.classNo, fee: N(sf.fee), admissionFee: N(sf.admissionFee) }); audit('edit student', sf.name); flash('Updated'); }
-    else { const j = await api('POST', sf); audit('add student', `${sf.name} ${j.sid}`); flash(`Created! ID ${j.sid} · Password ${j.password}`); slip({ ...sf, sid: j.sid }, j.password); }
+    else { const j = await api('POST', sf); audit('add student', `${sf.name} ${j.sid}`); setCr({ s: { ...sf, sid: j.sid }, pw: j.password }); slip({ ...sf, sid: j.sid }, j.password); }
     setSf(null); setEditId(null); loadB(); loadS();
   });
   const openDet = safe(async s => { const [pay, at, sc] = await Promise.all(['payments', 'attendance', 'scores'].map(c => list(query(collection(db, c), where('studentUid', '==', s.id))))); setDet({ s, pay: pay.sort((a, b) => b.createdAt - a.createdAt), at: at.sort((a, b) => b.month.localeCompare(a.month)), sc: sc.sort((a, b) => b.createdAt - a.createdAt) }); });
   const printDet = () => { const { s, pay, at, sc } = det, row = a => `<tr>${a.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`; printHTML(`<h1>${esc(s.name)}</h1><p class="m">ID ${esc(s.sid)} · Class ${s.classNo} · ${esc(bn(s.batchId))}</p><h2>Information</h2><table>${[['Student phone', s.phone], ['Parent phone', s.parentPhone], ['Admission fee', s.admissionFee], ['Monthly fee', s.fee], ['Current due', s.due], ['Special note', s.note], ['Discount note', s.discountNote]].map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>
     <h2>Payments</h2><table>${pay.map(x => row([new Date(x.createdAt).toLocaleDateString(), x.type || 'monthly', x.amount + ' BDT'])).join('') || row(['None'])}</table><h2>Attendance</h2><table>${at.map(a => { const d = Object.values(a.days || {}); return row([a.month, `${d.filter(Boolean).length}/${d.length} days`]); }).join('') || row(['None'])}</table>
     <h2>Exam results</h2><table>${sc.map(x => row([x.month, x.title, `${x.marks}/${x.total}`, Math.round(x.marks / x.total * 100) + '%'])).join('') || row(['None'])}</table>`, 'Student ' + s.sid); };
-  const publish = safe(async () => {
-    const now = Date.now(), t = tf(); if (!p.title.trim()) throw new Error('Title required'); const ops = [], note = (title, body = '', link = '') => ops.push(b => b.set(doc(collection(db, 'notifications')), { studentUid: null, title, body, link, createdAt: now, ...t }));
-    if (kind === 'result') {
-      const id = editExam?.id || doc(collection(db, 'exams')).id, month = editExam?.month || ym, at = editExam?.createdAt || now, has = s => marks[s.id] !== undefined && marks[s.id] !== '', rows = pubS.filter(has);
-      if (!rows.length) throw new Error('Enter at least one mark'); if (rows.some(s => +marks[s.id] < 0 || +marks[s.id] > +p.total)) throw new Error('Marks must be between 0 and total');
-      ops.push(b => b.set(doc(db, 'exams', id), { classNo: +tg.classNo, title: p.title, total: +p.total, month, createdAt: at }));
-      rows.forEach(s => ops.push(b => b.set(doc(db, 'scores', `${id}_${s.id}`), { studentUid: s.id, batchId: s.batchId, classNo: +tg.classNo, examId: id, title: p.title, month, marks: +marks[s.id], total: +p.total, createdAt: at })));
-      if (editExam) pubS.filter(s => !has(s)).forEach(s => ops.push(b => b.delete(doc(db, 'scores', `${id}_${s.id}`))));
-      else { rows.forEach(s => { const pct = Math.round(+marks[s.id] / +p.total * 100), sm = (s.progSum || 0) + pct, c = (s.progCount || 0) + 1; ops.push(b => b.update(doc(db, 'students', s.id), { progSum: sm, progCount: c, progress: Math.round(sm / c), prevPct: s.lastPct ?? null, lastPct: pct })); }); note(`Result published: ${p.title}`, 'Your result is now available on your Home page.'); }
-      await chunked(ops); if (editExam) await Promise.all(pubS.map(s => recalc(s.id))); audit(editExam ? 'edit result' : 'publish result', `${p.title} class ${tg.classNo}`);
-    } else if (kind === 'sheet') { ops.push(b => b.set(doc(collection(db, 'sheets')), { title: p.title, url: p.url, createdAt: now, ...t })); note(`New resource: ${p.title}`, 'A new lecture sheet was added. Open the Resources tab to download it.', p.url); await chunked(ops); audit('publish resource', p.title); }
-    else { note(p.title, p.body, p.link); await chunked(ops); audit('publish notice', p.title); }
-    setP({ title: '', total: 100, url: '', body: '' }); setMarks({}); setEditExam(null); flash('Published & students notified');
-    if (kind === 'result') setExams((await list(query(collection(db, 'exams'), where('classNo', '==', +tg.classNo)))).sort((a, b) => b.createdAt - a.createdAt)); loadS();
+  // ---------- small helpers ----------
+  // writes a payment + reduces due
+  const pay = safe(async st => {
+    const v = await dialog.prompt({ title: `Payment from ${st.name}`, message: `Current due: ${st.due || 0} BDT`, label: 'Amount received (BDT)', type: 'number', ok: 'Record' }), a = +v;
+    if (!a || a <= 0) return;
+    await updateDoc(doc(db, 'students', st.id), { due: Math.max(0, (st.due || 0) - a) });
+    await addDoc(collection(db, 'payments'), { studentUid: st.id, amount: a, type: 'monthly', month: ym, createdAt: Date.now() });
+    audit('payment', `${st.sid} ${a}`); flash(`Recorded ${a} BDT`); loadS();
   });
-  const editStart = safe(async e => { const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))), m = {}; sc.forEach(x => m[x.studentUid] = x.marks); setEditExam(e); setP(x => ({ ...x, title: e.title, total: e.total })); setMarks(m); });
-  const delExam = safe(async e => { if (!confirm(`Unpublish "${e.title}"?`)) return; const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))); await chunked([...sc.map(x => b => b.delete(doc(db, 'scores', x.id))), b => b.delete(doc(db, 'exams', e.id))]); await Promise.all(pubS.map(s => recalc(s.id))); setExams(x => x.filter(y => y.id !== e.id)); audit('delete result', e.title); flash('Result removed'); });
+  // saves a batch routine, stamps "last updated" and (optionally) tells the batch
+  const saveRoutine = async (id, items, notify = true) => {
+    await setDoc(doc(db, 'routines', id), { batchId: id, classNo: null, all: false, items, updatedAt: Date.now() });
+    if (notify) await addDoc(collection(db, 'notifications'), { studentUid: null, aud: id, title: 'Class routine updated', body: 'Your class routine has been changed. Please check the routine on your Home page.', link: '', createdAt: Date.now() });
+  };
+
+  // ---------- Results: form -> draft (autosaved) -> publish ----------
+  const hasCq = d => d.type !== 'mcq', hasMcq = d => d.type !== 'cq';
+  const maxTotal = d => (hasCq(d) ? N(d.cqMax) : 0) + (hasMcq(d) ? N(d.mcqMax) : 0);
+  const rowTotal = (d, m = {}) => (hasCq(d) ? N(m.cq) : 0) + (hasMcq(d) ? N(m.mcq) : 0);
+  const filled = v => v !== undefined && v !== null && v !== '';
+  const isPresent = (d, m = {}) => (hasCq(d) && filled(m.cq)) || (hasMcq(d) && filled(m.mcq)); // blank = absent
+  const loadResults = async () => { const c = +tg.classNo, [e, dd] = await Promise.all([list(query(collection(db, 'exams'), where('classNo', '==', c))), list(query(collection(db, 'resultDrafts'), where('classNo', '==', c)))]); setExams(e.sort((a, b) => b.createdAt - a.createdAt)); setDrafts(dd.sort((a, b) => b.updatedAt - a.updatedAt)); };
+  // autosave: every keystroke is written to Firestore ~0.6s later, so reloading or leaving loses nothing
+  const persist = d => { clearTimeout(saveT.current); setSv('saving'); saveT.current = setTimeout(() => setDoc(doc(db, 'resultDrafts', d.id), { ...d, updatedAt: Date.now() }).then(() => setSv('saved')).catch(() => setSv('error')), 600); };
+  const setMark = (uid, k, v) => { const nd = { ...dr, marks: { ...dr.marks, [uid]: { ...dr.marks[uid], [k]: v } } }; setDr(nd); persist(nd); };
+  const saveForm = safe(async () => {
+    const f = rf; if (!f.title.trim() || !f.subject.trim()) throw new Error('Title and subject are required');
+    if ((hasCq(f) && N(f.cqMax) <= 0) || (hasMcq(f) && N(f.mcqMax) <= 0)) throw new Error('Enter the full marks');
+    const nd = dr ? { ...dr, ...f } : { ...f, id: doc(collection(db, 'resultDrafts')).id, classNo: +tg.classNo, marks: {} };
+    nd.updatedAt = Date.now(); await setDoc(doc(db, 'resultDrafts', nd.id), nd); setDr(nd); setRf(null); setSv('saved');
+  });
+  const backToList = () => { clearTimeout(saveT.current); if (dr) setDoc(doc(db, 'resultDrafts', dr.id), { ...dr, updatedAt: Date.now() }).catch(() => { }); setDr(null); setBfil(''); loadResults(); };
+  const delDraft = safe(async d => { if (!await dialog.confirm({ title: 'Delete draft?', message: `"${d.title}" and the marks entered so far will be removed.`, ok: 'Delete', danger: true })) return; await deleteDoc(doc(db, 'resultDrafts', d.id)); setDrafts(x => x.filter(y => y.id !== d.id)); });
+  const publishResult = safe(async () => {
+    const d = dr, now = Date.now(), c = +d.classNo; clearTimeout(saveT.current);
+    const rows = pubS.filter(st => isPresent(d, d.marks[st.id]));
+    if (!rows.length) throw new Error('Enter marks for at least one student');
+    for (const st of rows) { const m = d.marks[st.id]; if ((hasCq(d) && (N(m.cq) < 0 || N(m.cq) > N(d.cqMax))) || (hasMcq(d) && (N(m.mcq) < 0 || N(m.mcq) > N(d.mcqMax)))) throw new Error(`Marks out of range: ${st.sid} ${st.name}`); }
+    if (!await dialog.confirm({ title: d.examId ? 'Save changes to published result?' : 'Publish result?', message: `${rows.length} students will see "${d.title}" with their rank.`, ok: 'Publish' })) return;
+    const id = d.examId || d.id, total = maxTotal(d), month = d.date.slice(0, 7), at = d.examCreatedAt || now;
+    // ranking by TOTAL marks; equal totals share the same rank
+    const sc = rows.map(st => ({ st, t: rowTotal(d, d.marks[st.id]) })), byB = {}; sc.forEach(x => (byB[x.st.batchId] = byB[x.st.batchId] || []).push(x));
+    const rank = (arr, x) => 1 + arr.filter(y => y.t > x.t).length;
+    const ops = [b => b.set(doc(db, 'exams', id), { classNo: c, title: d.title, subject: d.subject, type: d.type, cqMax: N(d.cqMax), mcqMax: N(d.mcqMax), total, date: d.date, month, createdAt: at })];
+    sc.forEach(x => {
+      const m = d.marks[x.st.id];
+      ops.push(b => b.set(doc(db, 'scores', `${id}_${x.st.id}`), { studentUid: x.st.id, batchId: x.st.batchId, classNo: c, examId: id, title: d.title, subject: d.subject, type: d.type, date: d.date, month, cq: hasCq(d) ? N(m.cq) : null, mcq: hasMcq(d) ? N(m.mcq) : null, cqMax: N(d.cqMax), mcqMax: N(d.mcqMax), marks: x.t, total, rankBatch: rank(byB[x.st.batchId], x), nBatch: byB[x.st.batchId].length, rankClass: rank(sc, x), nClass: sc.length, createdAt: at }));
+      if (!d.examId) { const pct = Math.round(x.t / total * 100), sm = (x.st.progSum || 0) + pct, n = (x.st.progCount || 0) + 1; ops.push(b => b.update(doc(db, 'students', x.st.id), { progSum: sm, progCount: n, progress: Math.round(sm / n), prevPct: x.st.lastPct ?? null, lastPct: pct })); }
+    });
+    if (d.examId) pubS.filter(st => !isPresent(d, d.marks[st.id])).forEach(st => ops.push(b => b.delete(doc(db, 'scores', `${id}_${st.id}`))));
+    else ops.push(b => b.set(doc(collection(db, 'notifications')), { studentUid: null, aud: c, title: `Result published: ${d.title}`, body: `${d.subject} · ${d.date}\nOpen the Results tab to see your marks and rank.`, link: '', createdAt: now }));
+    ops.push(b => b.delete(doc(db, 'resultDrafts', d.id)));
+    await chunked(ops);
+    if (d.examId) await Promise.all(pubS.map(st => recalc(st.id))); // an edit changes old numbers, so rebuild each student's average
+    audit(d.examId ? 'edit result' : 'publish result', `${d.title} class ${c}`); setDr(null); setRf(null); setBfil(''); await loadResults(); flash('Result published — students notified'); loadS();
+  });
+  // open a published result as an editable draft
+  const editResult = safe(async e => {
+    const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))), type = e.type || 'cq', marks = {};
+    sc.forEach(x => { marks[x.studentUid] = type === 'mcq' ? { mcq: x.mcq ?? x.marks } : type === 'both' ? { cq: x.cq ?? '', mcq: x.mcq ?? '' } : { cq: x.cq ?? x.marks }; });
+    const nd = { id: doc(collection(db, 'resultDrafts')).id, examId: e.id, examCreatedAt: e.createdAt, classNo: e.classNo, title: e.title, subject: e.subject || '', type, cqMax: e.cqMax ?? e.total, mcqMax: e.mcqMax ?? '', date: e.date || `${e.month}-01`, marks, updatedAt: Date.now() };
+    await setDoc(doc(db, 'resultDrafts', nd.id), nd); setDr(nd); setSv('saved');
+  });
+  const unpublish = safe(async e => { if (!await dialog.confirm({ title: 'Unpublish result?', message: `"${e.title}" will disappear from every student's Results tab.`, ok: 'Unpublish', danger: true })) return; const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))); await chunked([...sc.map(x => b => b.delete(doc(db, 'scores', x.id))), b => b.delete(doc(db, 'exams', e.id))]); await Promise.all(pubS.map(st => recalc(st.id))); audit('delete result', e.title); flash('Result removed'); loadResults(); });
+  // ---------- Lecture sheet / Notice ----------
+  const publishOther = safe(async () => {
+    const now = Date.now(), t = tf(); if (!p.title.trim()) throw new Error('Title required');
+    const note = (title, body = '', link = '') => b => b.set(doc(collection(db, 'notifications')), { studentUid: null, title, body, link, createdAt: now, ...t });
+    const ops = [];
+    if (kind === 'sheet') { ops.push(b => b.set(doc(collection(db, 'sheets')), { title: p.title, url: p.url, createdAt: now, ...t })); ops.push(note(`New resource: ${p.title}`, 'A new lecture sheet was added. Open the Resources tab to download it.', p.url)); }
+    else {
+      if (cl.on && !cl.dates.length) throw new Error('Pick at least one closed date');
+      const body = cl.on ? `${p.body || ''}\n\nClass closed on: ${cl.dates.map(dayLabel).join(', ')}`.trim() : p.body;
+      ops.push(note(p.title, body, p.link));
+      if (cl.on) ops.push(b => b.set(doc(collection(db, 'closures')), { aud: t.aud, dates: cl.dates, title: p.title, createdAt: now })); // drives the red routine rows
+    }
+    await chunked(ops); audit('publish ' + kind, p.title); setP({ title: '', total: 100, url: '', body: '' }); setCl({ on: false, dates: [], d: '' }); flash('Published — students notified');
+  });
   const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
-  const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || nt.text.slice(0, 60), body: nt.title ? nt.text : '', link: '', createdAt: Date.now() }); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
-  const search = safe(async e => { e.preventDefault(); if (!q.trim()) return setHit(null); const s = await list(query(S, where('sid', '==', q.trim()), limit(1))); setHit(s); if (!s.length) flash('No student with that ID'); });
+  const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
+  const search = safe(async e => { e.preventDefault(); if (!q.trim()) return setHit(null); const s = await list(query(S, where('sid', '==', q.trim()), limit(1))); setHit(s); if (!s.length) flash('No student with that ID', 'err'); });
   const sorted = c => batches.filter(b => b.classNo === c).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
   const Cards = ({ full }) => <>{CLS.map(c => sorted(c).length > 0 && <div key={c}><div className="mut" style={{ margin: '14px 0 6px' }}>Class {c}</div><div className="crow">{sorted(c).map(b => { const n = cnt.per[b.id] ?? 0, isFull = b.capacity && n >= b.capacity, pf = perf[b.id] || {}; return <div key={b.id} className={'bc' + (b.id === bid ? ' sel' : '')} style={{ background: CC[c], color: ink(CC[c]) }} onClick={() => setBid(b.id)}>
     <b>{b.name}</b>{isFull && <span className="chip fullc">Full</span>}<div>{b.start}–{b.end}</div><div>{n}/{b.capacity || '∞'} students</div>
@@ -87,30 +155,64 @@ export default function Admin() {
   const StudentRows = <div className="card tw"><table><tbody>{list_.map(s => <tr key={s.id} style={{ opacity: s.active ? 1 : .5 }}><td>{s.sid}</td><td><a style={{ cursor: 'pointer', color: 'var(--pri)', fontWeight: 500 }} onClick={() => openDet(s)}>{s.name}</a></td><td className="mut">{bn(s.batchId)}</td><td><div className="row">
     <button className="ghost" onClick={() => { setSf({ ...S0, ...s }); setEditId(s.id); }}>Edit</button>
     <button className="ghost" onClick={safe(async () => { await api('PATCH', { uid: s.id, action: 'active', active: !s.active }); audit('toggle active', s.sid); loadB(); loadS(); setHit(null); })}>{s.active ? 'Deactivate' : 'Activate'}</button>
-    <button className="ghost" onClick={safe(async () => { if (confirm('Reset password for ' + s.name + '?')) { const j = await api('PATCH', { uid: s.id, action: 'reset' }); audit('reset password', s.sid); flash(`New password for ${s.sid}: ${j.password}`); } })}>Reset password</button>
-    <button className="danger" onClick={safe(async () => { if (confirm(`DELETE ${s.name} and all their data?`)) { await api('DELETE', { uid: s.id }); audit('delete student', `${s.sid} ${s.name}`); setHit(null); loadB(); loadS(); } })}>Delete</button></div></td></tr>)}</tbody></table></div>;
+    <button className="ghost" onClick={safe(async () => { if (await dialog.confirm({ title: 'Reset password?', message: `A new password will be generated for ${s.name}.`, ok: 'Reset' })) { const j = await api('PATCH', { uid: s.id, action: 'reset' }); audit('reset password', s.sid); setCr({ s, pw: j.password, reset: true }); } })}>Reset password</button>
+    <button className="danger" onClick={safe(async () => { if (await dialog.confirm({ title: 'Delete student?', message: `${s.name} and all their data will be permanently removed.`, ok: 'Delete', danger: true })) { await api('DELETE', { uid: s.id }); audit('delete student', `${s.sid} ${s.name}`); setHit(null); loadB(); loadS(); } })}>Delete</button></div></td></tr>)}</tbody></table></div>;
   return <Shell title="Admin" tabs={['overview', 'students', 'publish', 'attendance', 'routine', 'cash flow', 'notify', 'batches', 'logs']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {['overview', 'students', 'attendance', 'routine'].includes(tab) && <div style={{ margin: '12px 0 0' }}>{Pick}</div>}
     {tab === 'overview' && <><div className="card" style={{ marginTop: 12 }}><span className="mut">Active students</span><div className="big">{cnt.active}</div></div><Cards />
-      <div className="card tw"><table><thead><tr><th>ID</th><th>Name</th><th>Due</th><th>Progress</th><th></th><th></th></tr></thead><tbody>{students.map(s => <tr key={s.id}><td>{s.sid}</td><td>{s.name}</td><td>{s.due || 0}</td><td style={{ width: 150 }}><div className="bar"><i style={{ width: (s.progress || 0) + '%' }} /></div><span className="mut">{s.progress ?? '—'}%</span></td><td className="risk">{risk(s) ? '⚠ at risk' : ''}</td>
-        <td><button className="ghost" disabled={!(s.due > 0)} onClick={safe(async () => { const a = +prompt('Amount received (BDT)?'); if (a > 0) { await updateDoc(doc(db, 'students', s.id), { due: Math.max(0, (s.due || 0) - a) }); await addDoc(collection(db, 'payments'), { studentUid: s.id, amount: a, type: 'monthly', month: ym, createdAt: Date.now() }); audit('payment', `${s.sid} ${a}`); loadS(); } })}>Paid</button></td></tr>)}</tbody></table></div></>}
+      {/* search any student by 6-digit ID */}
+      <form className="row" style={{ margin: '12px 0' }} onSubmit={search}><input placeholder="🔍 Search student by ID" value={q} onChange={e => setQ(e.target.value)} inputMode="numeric" style={{ flex: 1, minWidth: 160 }} /><button>Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form>
+      {hit?.length ? StudentRows : <div className="card tw"><table><thead><tr><th>ID</th><th>Name</th><th>Due</th><th>Progress</th><th></th><th></th></tr></thead><tbody>{students.map(s => <tr key={s.id}><td>{s.sid}</td><td>{s.name}</td><td>{s.due || 0}</td><td style={{ width: 150 }}><div className="bar"><i style={{ width: (s.progress || 0) + '%' }} /></div><span className="mut">{s.progress ?? '—'}%</span></td><td className="risk">{risk(s) ? '⚠ at risk' : ''}</td>
+        <td><button className="ghost" disabled={!(s.due > 0)} onClick={() => pay(s)}>Paid</button></td></tr>)}</tbody></table></div>}</>}
     {tab === 'students' && <><div className="row" style={{ margin: '12px 0' }}><button onClick={() => { const b = batches.find(x => x.id === bid); setEditId(null); setSf({ ...S0, classNo: b?.classNo || 6 }); }}>+ New student</button><button className="ghost" onClick={exportCSV}>Export CSV</button>
       <form className="row" onSubmit={search}><input placeholder="Search by ID" value={q} onChange={e => setQ(e.target.value)} style={{ width: 140 }} /><button className="ghost">Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form></div>{StudentRows}</>}
-    {tab === 'publish' && <><div className="card"><div className="row"><select value={kind} onChange={e => { setKind(e.target.value); setEditExam(null); if (e.target.value === 'result') setTg({ ...tg, scope: 'class' }); }}><option value="result">Result</option><option value="sheet">Lecture sheet</option><option value="notice">Notice</option></select>
-      {kind !== 'result' && <select value={tg.scope} onChange={e => setTg({ ...tg, scope: e.target.value })}>{kind === 'notice' && <option value="all">All students</option>}<option value="class">Whole class</option><option value="batch">One batch</option></select>}
-      {tg.scope === 'class' && <select value={tg.classNo} onChange={e => setTg({ ...tg, classNo: e.target.value })}>{CLS.map(c => <option key={c} value={c}>Class {c}</option>)}</select>}
-      {tg.scope === 'batch' && <select value={tg.batchId || batches[0]?.id} onChange={e => setTg({ ...tg, batchId: e.target.value })}>{batches.map(b => <option key={b.id} value={b.id}>Class {b.classNo} · {b.name}</option>)}</select>}</div>
-      <div className="row"><input placeholder="Title" value={p.title} onChange={e => setP({ ...p, title: e.target.value })} />{kind === 'result' && <input type="number" placeholder="Total marks" value={p.total} onChange={e => setP({ ...p, total: e.target.value })} style={{ width: 120 }} />}</div>
-      {editExam && <p className="chip" style={{ display: 'inline-block' }}>Editing: {editExam.title}</p>}
-      {kind === 'result' && <div className="tw"><table><tbody>{pubS.map(s => <tr key={s.id}><td>{s.sid}</td><td>{s.name}</td><td className="mut">{bn(s.batchId)}</td><td><input type="number" style={{ width: 90 }} value={marks[s.id] ?? ''} onChange={e => setMarks({ ...marks, [s.id]: e.target.value })} /></td></tr>)}</tbody></table></div>}
-      {kind === 'sheet' && <input placeholder="Link (Google Drive share link downloads automatically)" value={p.url} onChange={e => setP({ ...p, url: e.target.value })} style={{ width: '100%' }} />}
-      {kind === 'notice' && <><textarea placeholder="Notice details (links are clickable)" rows="4" style={{ width: '100%' }} value={p.body} onChange={e => setP({ ...p, body: e.target.value })} /><input placeholder="Button link (optional)" value={p.link || ''} onChange={e => setP({ ...p, link: e.target.value })} style={{ width: '100%' }} /></>}
-      <button disabled={busy || !p.title} onClick={publish}>{editExam ? 'Save changes' : 'Publish'}</button></div>
-      {kind === 'result' && <div className="card"><h3>Published · Class {tg.classNo}</h3>{exams.map(e => <div key={e.id} className="row" style={{ justifyContent: 'space-between', padding: '4px 0' }}><span>{e.title} <span className="mut">· {e.month} · /{e.total}</span></span><span className="row"><button className="ghost" onClick={() => editStart(e)}>Edit</button><button className="danger" onClick={() => delExam(e)}>Unpublish</button></span></div>)}{!exams.length && <p className="mut">None yet.</p>}</div>}</>}
+    {tab === 'publish' && <>
+      <div className="row" style={{ margin: '12px 0' }}>
+        <select value={kind} disabled={!!dr} onChange={e => { const v = e.target.value; setKind(v); setTg(t => ({ ...t, scope: v === 'result' || (v === 'sheet' && t.scope === 'all') ? 'class' : t.scope })); }}><option value="result">Result</option><option value="sheet">Lecture sheet</option><option value="notice">Notice</option></select>
+        {kind !== 'result' && <select value={tg.scope} onChange={e => setTg({ ...tg, scope: e.target.value })}>{kind === 'notice' && <option value="all">All students</option>}<option value="class">Whole class</option><option value="batch">One batch</option></select>}
+        {tg.scope === 'class' && <select value={tg.classNo} disabled={!!dr} onChange={e => setTg({ ...tg, classNo: e.target.value })}>{CLS.map(c => <option key={c} value={c}>Class {c}</option>)}</select>}
+        {tg.scope === 'batch' && <select value={tg.batchId || batches[0]?.id} onChange={e => setTg({ ...tg, batchId: e.target.value })}>{batches.map(b => <option key={b.id} value={b.id}>Class {b.classNo} · {b.name}</option>)}</select>}</div>
+      {kind === 'result' ? <>
+        {/* step 1: exam details form */}
+        {rf && <div className="card fade"><h3>{dr ? 'Edit exam details' : 'New result · Class ' + tg.classNo}</h3><div className="f2">
+          <input placeholder="Exam title" value={rf.title} onChange={e => setRf({ ...rf, title: e.target.value })} /><input placeholder="Subject" value={rf.subject} onChange={e => setRf({ ...rf, subject: e.target.value })} />
+          <select value={rf.type} onChange={e => setRf({ ...rf, type: e.target.value })}><option value="cq">CQ only</option><option value="mcq">MCQ only</option><option value="both">CQ + MCQ</option></select>
+          {rf.type !== 'mcq' && <input type="number" inputMode="decimal" placeholder="CQ full marks" value={rf.cqMax} onChange={e => setRf({ ...rf, cqMax: e.target.value })} />}
+          {rf.type !== 'cq' && <input type="number" inputMode="decimal" placeholder="MCQ full marks" value={rf.mcqMax} onChange={e => setRf({ ...rf, mcqMax: e.target.value })} />}
+          <label className="mut">Exam date<input type="date" value={rf.date} onChange={e => setRf({ ...rf, date: e.target.value })} /></label></div>
+          <div className="row" style={{ marginTop: 8 }}><button disabled={busy} onClick={saveForm}>{dr ? 'Save details' : 'Start entering marks'}</button><button className="ghost" onClick={() => setRf(null)}>Cancel</button></div></div>}
+        {/* step 0: drafts + published list */}
+        {!dr && !rf && <>
+          <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Results · Class {tg.classNo}</h3><button onClick={() => setRf(RF0())}>+ New result</button></div></div>
+          {drafts.length > 0 && <div className="card"><h3>Drafts <span className="mut">(auto-saved, not visible to students)</span></h3>{drafts.map(d => <div key={d.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0' }}><span>{d.title} <span className="mut">· {d.subject} · {Object.keys(d.marks || {}).length} entered{d.examId ? ' · editing published' : ''}</span></span><span className="row"><button onClick={() => { setDr(d); setSv('saved'); }}>Resume</button><button className="danger" onClick={() => delDraft(d)}>Delete</button></span></div>)}</div>}
+          <div className="card"><h3>Published</h3>{exams.map(e => <div key={e.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0' }}><span>{e.title} <span className="mut">· {e.subject || ''} {e.date || e.month} · /{e.total}</span></span><span className="row"><button className="ghost" onClick={() => editResult(e)}>Edit</button><button className="danger" onClick={() => unpublish(e)}>Unpublish</button></span></div>)}{!exams.length && <p className="mut">None yet.</p>}</div></>}
+        {/* step 2: mark entry (autosaved) */}
+        {dr && !rf && <div className="card">
+          <div className="row" style={{ justifyContent: 'space-between' }}><div><b>{dr.title}</b><div className="mut">{dr.subject} · {dr.date} · {dr.type === 'both' ? 'CQ + MCQ' : dr.type.toUpperCase()} · full marks {maxTotal(dr)}</div></div><span className={'chip sv ' + sv}>{sv === 'saving' ? 'Saving…' : sv === 'error' ? '⚠ Save failed' : '✓ Saved'}</span></div>
+          <div className="row" style={{ margin: '10px 0' }}><select value={bfil} onChange={e => setBfil(e.target.value)}><option value="">All batches</option>{batches.filter(b => b.classNo === +tg.classNo).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+            <button className="ghost" onClick={() => setRf({ title: dr.title, subject: dr.subject, type: dr.type, cqMax: dr.cqMax, mcqMax: dr.mcqMax, date: dr.date })}>Edit details</button><button className="ghost" onClick={backToList}>← Back</button></div>
+          <div className="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Batch</th>{hasCq(dr) && <th>CQ /{dr.cqMax}</th>}{hasMcq(dr) && <th>MCQ /{dr.mcqMax}</th>}<th>Total</th></tr></thead>
+            <tbody>{pubS.filter(st => !bfil || st.batchId === bfil).map(st => { const m = dr.marks[st.id] || {}; return <tr key={st.id}><td>{st.sid}</td><td>{st.name}</td><td className="mut">{bn(st.batchId)}</td>
+              {hasCq(dr) && <td><input className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.cq ?? ''} style={{ borderColor: N(m.cq) > N(dr.cqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(st.id, 'cq', e.target.value)} /></td>}
+              {hasMcq(dr) && <td><input className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.mcq ?? ''} style={{ borderColor: N(m.mcq) > N(dr.mcqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(st.id, 'mcq', e.target.value)} /></td>}
+              <td>{isPresent(dr, m) ? rowTotal(dr, m) : '—'}</td></tr>; })}</tbody></table></div>
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}><span className="mut">{pubS.filter(st => isPresent(dr, dr.marks[st.id])).length}/{pubS.length} entered · blank = absent</span><button disabled={busy} onClick={publishResult}>Publish result</button></div></div>}
+      </> : <div className="card">
+        <input placeholder="Title" value={p.title} onChange={e => setP({ ...p, title: e.target.value })} style={{ width: '100%' }} />
+        {kind === 'sheet' && <input placeholder="Link (Google Drive share links download automatically)" value={p.url} onChange={e => setP({ ...p, url: e.target.value })} style={{ width: '100%' }} />}
+        {kind === 'notice' && <>
+          <textarea placeholder="Notice details (links become clickable)" rows="4" style={{ width: '100%' }} value={p.body} onChange={e => setP({ ...p, body: e.target.value })} />
+          <input placeholder="Button link (optional)" value={p.link || ''} onChange={e => setP({ ...p, link: e.target.value })} style={{ width: '100%' }} />
+          {/* class-closed notice: chosen dates turn that day's routine row red for students */}
+          <label className="row" style={{ margin: '8px 0' }}><input type="checkbox" checked={cl.on} onChange={e => setCl({ ...cl, on: e.target.checked })} style={{ margin: 0, minHeight: 0 }} /> This is a class-closed notice</label>
+          {cl.on && <div><div className="row"><input type="date" value={cl.d} onChange={e => setCl({ ...cl, d: e.target.value })} /><button className="ghost" onClick={() => cl.d && !cl.dates.includes(cl.d) && setCl({ ...cl, dates: [...cl.dates, cl.d].sort(), d: '' })}>Add day</button></div>
+            <div className="row" style={{ margin: '6px 0' }}>{cl.dates.map(x => <span key={x} className="chip" style={{ cursor: 'pointer', background: '#FCE2E2', color: '#161a29' }} onClick={() => setCl({ ...cl, dates: cl.dates.filter(y => y !== x) })}>{dayLabel(x)} ✕</span>)}{!cl.dates.length && <span className="mut">No day selected yet</span>}</div></div>}</>}
+        <button disabled={busy || !p.title} onClick={publishOther} style={{ marginTop: 8 }}>Publish</button></div>}
+    </>}
     {tab === 'attendance' && <div className="card"><h3>Attendance · {ym}-{today}</h3>{students.filter(s => s.active).map(s => <label key={s.id} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={att[s.id] ?? true} onChange={e => setAtt({ ...att, [s.id]: e.target.checked })} />{s.sid} {s.name}</label>)}
       <button disabled={busy} style={{ marginTop: 10 }} onClick={safe(async () => { const act = students.filter(s => s.active), pr = act.filter(s => att[s.id] ?? true).length; await Promise.all([...act.map(s => setDoc(doc(db, 'attendance', `${s.id}_${ym}`), { studentUid: s.id, month: ym, days: { [today]: att[s.id] ?? true } }, { merge: true })), setDoc(doc(db, 'attendanceDays', `${bid}_${ym}`), { batchId: bid, month: ym, days: { [today]: { present: pr, total: act.length } } }, { merge: true })]); audit('attendance', bn(bid)); flash('Saved'); })}>Save today</button></div>}
     {tab === 'routine' && <div className="card"><h3>Routine <span className="mut">(auto-made from batch time; edit freely)</span></h3><p className="mut">One per line: Day|Time|Subject</p><textarea rows="8" style={{ width: '100%' }} value={rt} onChange={e => setRt(e.target.value)} />
-      <button onClick={safe(async () => { const items = rt.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a.length === 3).map(([day, time, subject]) => ({ day, time, subject })); await setDoc(doc(db, 'routines', bid), { batchId: bid, classNo: null, all: false, items }); audit('routine', bn(bid)); flash('Routine saved'); })}>Save</button></div>}
+      <button onClick={safe(async () => { const items = rt.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a.length === 3).map(([day, time, subject]) => ({ day, time, subject })); await saveRoutine(bid, items); audit('routine', bn(bid)); flash('Routine saved — students notified'); })}>Save</button></div>}
     {tab === 'cash flow' && <><div className="row" style={{ margin: '12px 0' }}><input type="month" value={fm} max={ym} onChange={e => e.target.value && setFm(e.target.value)} />{fm !== ym && <button className="ghost" onClick={() => setFm(ym)}>Current month</button>}</div>
       <div className="grid"><div className="card"><div className="mut">Expected income</div><div className="big">{fx.exp}</div></div><div className="card"><div className="mut">Received</div><div className="big">{fx.rec}</div></div><div className="card"><div className="mut">Still to collect</div><div className="big">{Math.max(0, fx.exp - fx.rec)}</div></div></div>
       <div className="card"><h3>Expenses · {fm}</h3>{[['sheetCost', 'Lecture sheets'], ['teacherCost', 'Teachers'], ['electricity', 'Electricity bill'], ['other', 'Other']].map(([k, l]) => <div key={k} className="row" style={{ justifyContent: 'space-between' }}><span>{l}</span><input type="number" style={{ width: 140 }} value={fin[k]} onChange={e => setFin({ ...fin, [k]: e.target.value })} /></div>)}
@@ -131,8 +233,11 @@ export default function Admin() {
       {I(sf, setSf, 'admissionFee', 'Admission fee', { type: 'number' })}{I(sf, setSf, 'fee', 'Monthly fee', { type: 'number' })}{!editId && I(sf, setSf, 'password', 'Password (blank = auto)')}</div>
       {I(sf, setSf, 'note', 'Special note (optional)', { style: { width: '100%' } })}{I(sf, setSf, 'discountNote', 'Discount note (optional)', { style: { width: '100%' } })}
       <div className="row" style={{ marginTop: 8 }}><button disabled={busy} onClick={saveStudent}>{editId ? 'Save' : 'Create & print slip'}</button><button className="ghost" onClick={() => setSf(null)}>Cancel</button></div></Modal>}
+    {cr && <Modal onClose={() => setCr(null)}><h3>{cr.reset ? 'New password ready' : 'Student created'} ✓</h3><p className="mut" style={{ marginTop: 0 }}>{cr.s.name}</p>
+      <div className="box2"><span className="mut">Student ID</span><b>{cr.s.sid}</b><span className="mut">Password</span><b>{cr.pw}</b></div><p className="mut">Write it down or print it — the password is not shown again.</p>
+      <div className="row"><button onClick={() => navigator.clipboard?.writeText(`ID: ${cr.s.sid}\nPassword: ${cr.pw}`).then(() => flash('Copied'))}>Copy</button>{!cr.reset && <button className="ghost" onClick={() => slip(cr.s, cr.pw)}>Print slip</button>}<button className="ghost" onClick={() => setCr(null)}>Done</button></div></Modal>}
     {det && <Modal onClose={() => setDet(null)}><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>{det.s.name} <span className="mut">· {det.s.sid}</span></h3><button onClick={printDet}>Print / PDF</button></div>
-      <p className="mut">Class {det.s.classNo} · {bn(det.s.batchId)} · parent {det.s.parentPhone} · student {det.s.phone || '—'}</p><p>Admission {det.s.admissionFee || 0} · Monthly {det.s.fee || 0} · <b>Due {det.s.due || 0}</b></p>{det.s.note && <p>📝 {det.s.note}</p>}{det.s.discountNote && <p>🏷 {det.s.discountNote}</p>}
+      <p className="mut">Class {det.s.classNo} · {bn(det.s.batchId)} · parent {det.s.parentPhone} · student {det.s.phone || '—'} · last login {det.s.lastLogin ? new Date(det.s.lastLogin).toLocaleString() : 'never'}</p><p>Admission {det.s.admissionFee || 0} · Monthly {det.s.fee || 0} · <b>Due {det.s.due || 0}</b></p>{det.s.note && <p>📝 {det.s.note}</p>}{det.s.discountNote && <p>🏷 {det.s.discountNote}</p>}
       <h3>Payments</h3>{det.pay.map(x => <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}><span>{new Date(x.createdAt).toLocaleDateString()} <span className="chip">{x.type || 'monthly'}</span></span><b>{x.amount}</b></div>)}{!det.pay.length && <p className="mut">None.</p>}
       <h3>Attendance</h3>{det.at.map(a => { const d = Object.values(a.days || {}); return <div key={a.id}>{a.month}: <b>{d.filter(Boolean).length}/{d.length}</b> days</div>; })}{!det.at.length && <p className="mut">None.</p>}
       <h3>Results</h3>{det.sc.map(x => <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}><span>{x.month} · {x.title}</span><b>{x.marks}/{x.total} ({Math.round(x.marks / x.total * 100)}%)</b></div>)}{!det.sc.length && <p className="mut">None.</p>}</Modal>}

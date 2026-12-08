@@ -55,10 +55,12 @@ export async function GET(req) {
   }
   // Tomorrow's routine, once per student per day
   const tom = DAYS[new Date(bd.getTime() + 864e5).getUTCDay()];
+  const tomYmd = new Date(bd.getTime() + 864e5).toISOString().slice(0, 10);
+  const closedAud = new Set((await adminDb.collection('closures').where('dates', 'array-contains', tomYmd).get()).docs.map(d => d.data().aud));
   const routines = {}; (await adminDb.collection('routines').get()).forEach(d => routines[d.id] = d.data().items || []);
   await pool(students.filter(s => s.lastRoutine !== ymd), 20, async s => {
     const it = (routines[s.batchId] || []).filter(i => i.day === tom);
-    if (it.length) { await note(s, `Tomorrow (${tom}): ` + it.map(i => `${i.time} ${i.subject}`).join(', ')); log.routine++; }
+    if (it.length) { const closed = closedAud.has('all') || closedAud.has(s.classNo) || closedAud.has(s.batchId); await note(s, closed ? `Class is closed tomorrow (${tom}).` : `Tomorrow (${tom}): ` + it.map(i => `${i.time} ${i.subject}`).join(', ')); log.routine++; }
     await upd(s, { lastRoutine: ymd });
   }, alive);
   // housekeeping: notifications expire after 15 days; snapshot expected income for the finished month

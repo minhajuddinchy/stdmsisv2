@@ -12,7 +12,13 @@ export async function GET(req) {
     const fresh = Date.now() - 15 * 864e5;
     const [n, sh, rd] = await Promise.all([run('notifications', [['studentUid', uid], ['batchId', s.batchId], ['classNo', s.classNo], ['all', true]]), run('sheets', [['batchId', s.batchId], ['classNo', s.classNo], ['all', true]]), adminDb.doc(`reads/${uid}`).get()]);
     const ids = rd.data()?.ids || {};
+    // upcoming "class closed" dates for this student's audience (Bangladesh time)
+    const todayBD = new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
+    const cs = await adminDb.collection('closures').where('aud', 'in', auds).get();
+    const closed = [...new Set(cs.docs.flatMap(d => d.data().dates || []).filter(x => x >= todayBD))].sort();
+    // remember the last login (the page asks with ?login=1 once per visit)
+    if (new URL(req.url).searchParams.get('login')) adminDb.doc(`students/${uid}`).update({ lastLogin: Date.now() }).catch(() => { });
     const notes = n.filter(x => x.createdAt > fresh).slice(0, 60).map(x => ({ id: x.id, title: x.title || x.text || '', body: x.body || '', link: x.link || '', createdAt: x.createdAt, read: !!ids[x.id] }));
-    return Response.json({ notes, sheets: sh.slice(0, 300).map(x => ({ id: x.id, title: x.title || '', url: x.url || '', createdAt: x.createdAt })) });
+    return Response.json({ notes, closed, sheets: sh.slice(0, 300).map(x => ({ id: x.id, title: x.title || '', url: x.url || '', createdAt: x.createdAt })) });
   } catch (e) { return err(e); }
 }

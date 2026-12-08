@@ -1,4 +1,4 @@
-// v5
+// v6 (results drafts, closures, reads are admin-only; students read via /api/student/*)
 rules_version = '2';
 service cloud.firestore { match /databases/{d}/documents {
   function signedIn(){ return request.auth != null; }
