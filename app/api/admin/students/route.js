@@ -33,7 +33,7 @@ export async function POST(req) {
       fee, admissionFee: adm, discount: disc, firstPaid: first, due: first ? 0 : fee, lastFee: ym, joinMonth: ym, paid: first ? { [ym]: true } : {}, note: b.note || '', discountNote: b.discountNote || '', active: true,
       progSum: 0, progCount: 0, progress: null, lastPct: null, prevPct: null, createdAt: Date.now() });
     // Type 1 (first month paid): admission + first month are both collected now. Type 2: only admission; first month stays in `due`.
-    const pay = (amount, type, forMonth) => adminDb.collection('payments').add({ studentUid: u.uid, amount, type, forMonth: forMonth || null, month: ym, signedBy: email || '', createdAt: now });
+    const pay = (amount, type, forMonth) => adminDb.collection('payments').add({ studentUid: u.uid, sid, name: b.name.trim(), amount, type, forMonth: forMonth || null, month: ym, signedBy: email || '', createdAt: now });
     if (net > 0) await pay(net, 'admission');
     if (first && fee > 0) await pay(fee, 'monthly', ym);
     if (net > 0 || (first && fee > 0)) await adminDb.collection('notifications').add({ studentUid: u.uid, aud: u.uid, title: 'Admission payment received', body: `Admission fee ${net} BDT${first ? ` and first month fee ${fee} BDT` : ''} received. Welcome!`, link: '', createdAt: now });
@@ -57,7 +57,7 @@ export async function DELETE(req) {
     await guard(req);
     const { uid } = await req.json();
     if (!(await adminDb.doc(`students/${uid}`).get()).exists) throw new Error('Student not found');
-    for (const col of ['scores', 'notifications', 'attendance', 'payments']) {
+    for (const col of ['scores', 'notifications', 'attendance'] /* payments are kept on purpose: they are part of the accounts */) {
       const snap = await adminDb.collection(col).where('studentUid', '==', uid).get();
       for (let i = 0; i < snap.docs.length; i += 400) { const b = adminDb.batch(); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
     }

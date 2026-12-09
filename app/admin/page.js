@@ -28,7 +28,7 @@ export default function Admin() {
   const [bf, setBf] = useState(null), [sf, setSf] = useState(null), [editId, setEditId] = useState(null), [det, setDet] = useState(null), [q, setQ] = useState(''), [hit, setHit] = useState(null);
   const [kind, setKind] = useState('result'), [tg, setTg] = useState({ scope: 'class', classNo: 6, batchId: '' }), [p, setP] = useState({ title: '', total: 100, url: '', body: '' }), [pubS, setPubS] = useState([]), [exams, setExams] = useState([]), [marks, setMarks] = useState({}), [editExam, setEditExam] = useState(null);
   const [nt, setNt] = useState({ sid: '', text: '' }), [rt, setRt] = useState(''), [att, setAtt] = useState({}), [logs, setLogs] = useState([]);
-  const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ rec: 0, adm: 0, n: 0, still: 0 });
+  const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ rec: 0, adm: 0, tui: 0, n: 0, n1: 0, n2: 0, still: 0, pays: [] }), [fxLoad, setFxLoad] = useState(false), [fxErr, setFxErr] = useState(''), [names, setNames] = useState({});
   // results: drafts list, the open draft (dr), save state (sv), details form (rf), batch filter, credentials dialog (cr), closed-class dates (cl)
   const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), [tk, setTk] = useState([]), saveT = useRef();
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 6000); }; // type: 'ok' | 'err'
@@ -42,13 +42,31 @@ export default function Admin() {
   useEffect(() => { if (tab === 'batches' && batches.length) (async () => { const o = {}; await Promise.all(batches.map(async b => { const [a, at] = await Promise.all([getAggregateFromServer(query(S, where('batchId', '==', b.id)), { r: average('progress') }), getDoc(doc(db, 'attendanceDays', `${b.id}_${ym}`))]); let pr = 0, t = 0; Object.values(at.data()?.days || {}).forEach(x => { pr += x.present; t += x.total; }); o[b.id] = { res: a.data().r, att: t ? Math.round(pr / t * 100) : null }; })); setPerf(o); })(); }, [tab, batches]);
   // load the class roster + results whenever the Result view is opened / class changes
   useEffect(() => { if (tab !== 'publish' || kind !== 'result') return; (async () => { const c = +tg.classNo, st = await list(query(S, where('classNo', '==', c), where('active', '==', true))); setPubS(st.sort((a, b) => (a.batchId + a.sid).localeCompare(b.batchId + b.sid))); loadResults(); })(); }, [tab, kind, tg.classNo]);
-  // cash flow numbers for the chosen month (cheap aggregate queries, no student downloads)
-  useEffect(() => { if (tab !== 'cash flow') return; (async () => {
-    const d = (await getDoc(doc(db, 'finance', fm))).data() || {}; setFin({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0, ...d });
-    const P = collection(db, 'payments'), agg = async (q, f) => (await getAggregateFromServer(q, f)).data(), t0 = Date.parse(fm + '-01T00:00:00+06:00'), t1 = Date.parse(addM(fm, 1) + '-01T00:00:00+06:00');
-    const [rec, adm, n, due] = await Promise.all([agg(query(P, where('month', '==', fm)), { t: sum('amount') }), agg(query(P, where('month', '==', fm), where('type', '==', 'admission')), { t: sum('amount') }), count(query(S, where('createdAt', '>=', t0), where('createdAt', '<', t1))), fm === ym ? agg(query(S, where('active', '==', true)), { t: sum('due') }) : null]);
-    setFx({ rec: rec.t || 0, adm: adm.t || 0, n, still: fm === ym ? due.t || 0 : (d.dueSnap ?? null) }); // past months use the month-end snapshot
-  })(); }, [tab, fm]);
+  // ---------- Cash flow (one month) ----------
+  // Every part loads on its own (allSettled), so one failing query shows a message instead of blanking the tab.
+  // Only simple single-field queries are used, so no extra Firestore indexes are needed.
+  const loadCash = async () => {
+    setFxLoad(true); const errs = [], cur = fm === ym;
+    const t0 = Date.parse(fm + '-01T00:00:00+06:00'), t1 = Date.parse(addM(fm, 1) + '-01T00:00:00+06:00');
+    const [fd, pays, joined, dueAgg] = await Promise.allSettled([
+      getDoc(doc(db, 'finance', fm)),                                              // saved expenses
+      list(query(collection(db, 'payments'), where('month', '==', fm))),           // money received in this month
+      list(query(S, where('createdAt', '>=', t0), where('createdAt', '<', t1))),   // students admitted in this month
+      cur ? getAggregateFromServer(query(S, where('active', '==', true)), { t: sum('due') }) : Promise.resolve(null), // all outstanding dues
+    ]);
+    const ok = (r, name) => { if (r.status === 'fulfilled') return r.value; errs.push(`${name}: ${r.reason?.code || r.reason?.message}`); return null; };
+    const d = ok(fd, 'expenses')?.data() || {}, P = ok(pays, 'payments') || [], J = ok(joined, 'admissions') || [], da = ok(dueAgg, 'dues');
+    let still = cur ? (da ? da.data().t || 0 : null) : (d.dueSnap ?? null); // past months use the month-end snapshot
+    if (cur && still == null) { try { still = (await list(S)).filter(x => x.active !== false).reduce((a, x) => a + N(x.due), 0); } catch (e) { errs.push('dues: ' + (e.code || e.message)); } }
+    P.sort((a, b) => b.createdAt - a.createdAt);
+    const adm = P.filter(x => x.type === 'admission').reduce((a, x) => a + N(x.amount), 0), rec = P.reduce((a, x) => a + N(x.amount), 0);
+    setFin({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0, ...d });
+    setFx({ rec, adm, tui: rec - adm, n: J.length, n1: J.filter(x => x.firstPaid).length, n2: J.filter(x => !x.firstPaid).length, still, pays: P });
+    setFxErr(errs.join(' · ')); setFxLoad(false);
+    // names for the latest rows (older payments were saved without a name)
+    const nm = {}; await Promise.all([...new Set(P.slice(0, 50).map(x => x.studentUid))].map(async u => { try { const sd = await getDoc(doc(db, 'students', u)); if (sd.exists()) nm[u] = sd.data(); } catch { } })); setNames(nm);
+  };
+  useEffect(() => { if (tab === 'cash flow') loadCash(); }, [tab, fm]);
   if (!ok) return <Skeleton />;
   const bn = id => batches.find(b => b.id === id)?.name || '-', safe = fn => async (...a) => { setBusy(true); try { await fn(...a); } catch (e) { flash(e.message, 'err'); } setBusy(false); };
   const api = async (method, body) => { const res = await fetch('/api/admin/students', { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify(body) }); const j = await res.json().catch(() => ({ error: 'Server error — check terminal' })); if (j.error) throw new Error(j.error); return j; };
@@ -81,7 +99,7 @@ export default function Admin() {
     const sign = await dialog.prompt({ title: 'Sign to confirm', message: `Receiving ${amt} BDT for ${months.map(monthLabel).join(', ')} from ${st.name}.`, label: 'Your name (signature)', value: auth.currentUser.displayName || auth.currentUser.email.split('@')[0], ok: 'Sign & save' });
     if (!sign || !sign.trim()) return;
     const now = Date.now(), dueNow = months.filter(m => m <= ym).length * fee; // advance months were never added to due, so they don't reduce it
-    const ops = months.map(m => b => b.set(doc(collection(db, 'payments')), { studentUid: st.id, amount: fee, type: 'monthly', forMonth: m, month: ym, signedBy: sign.trim(), createdAt: now }));
+    const ops = months.map(m => b => b.set(doc(collection(db, 'payments')), { studentUid: st.id, sid: st.sid, name: st.name, amount: fee, type: 'monthly', forMonth: m, month: ym, signedBy: sign.trim(), createdAt: now }));
     ops.push(b => b.set(doc(db, 'students', st.id), { paid: Object.fromEntries(months.map(m => [m, true])), due: increment(-dueNow) }, { merge: true }));
     ops.push(b => b.set(doc(collection(db, 'notifications')), { studentUid: st.id, aud: st.id, title: 'Tuition payment received', body: `Tuition for ${months.map(monthLabel).join(', ')} (${amt} BDT) received. Thank you!\nReceived by: ${sign.trim()}`, link: '', createdAt: now }));
     await chunked(ops); audit('tuition payment', `${st.sid} ${months.join(',')} ${amt}`); flash(`Saved ${amt} BDT — ${st.name} notified`); await openDet(st); loadS();
@@ -155,6 +173,7 @@ export default function Admin() {
     }
     await chunked(ops); audit('publish ' + kind, p.title); setP({ title: '', total: 100, url: '', body: '' }); setCl({ on: false, dates: [], d: '' }); flash('Published — students notified');
   });
+  const exportPays = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = fx.pays.map(x => { const st = names[x.studentUid] || {}; return [new Date(x.createdAt).toLocaleDateString('en-GB'), x.sid || st.sid || '', x.name || st.name || '', x.type || 'monthly', x.forMonth || '', x.amount, x.signedBy || ''].map(q).join(','); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + ['date,id,name,type,for month,amount,signed by', ...rows].join('\n')], { type: 'text/csv' })); a.download = `collections-${fm}.csv`; a.click(); };
   const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
   const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
   const search = safe(async e => { e.preventDefault(); if (!q.trim()) return setHit(null); const s = await list(query(S, where('sid', '==', q.trim()), limit(1))); setHit(s); if (!s.length) flash('No student with that ID', 'err'); });
@@ -227,14 +246,19 @@ export default function Admin() {
       <button disabled={busy} style={{ marginTop: 10 }} onClick={safe(async () => { const act = students.filter(s => s.active), pr = act.filter(s => att[s.id] ?? true).length; await Promise.all([...act.map(s => setDoc(doc(db, 'attendance', `${s.id}_${ym}`), { studentUid: s.id, month: ym, days: { [today]: att[s.id] ?? true } }, { merge: true })), setDoc(doc(db, 'attendanceDays', `${bid}_${ym}`), { batchId: bid, month: ym, days: { [today]: { present: pr, total: act.length } } }, { merge: true })]); audit('attendance', bn(bid)); flash('Saved'); })}>Save today</button></div>}
     {tab === 'routine' && <div className="card"><h3>Routine <span className="mut">(auto-made from batch time; edit freely)</span></h3><p className="mut">One per line: Day|Time|Subject</p><textarea rows="8" style={{ width: '100%' }} value={rt} onChange={e => setRt(e.target.value)} />
       <button onClick={safe(async () => { const items = rt.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a.length === 3).map(([day, time, subject]) => ({ day, time, subject })); await saveRoutine(bid, items); audit('routine', bn(bid)); flash('Routine saved — students notified'); })}>Save</button></div>}
-    {tab === 'cash flow' && <><div className="row" style={{ margin: '12px 0' }}><input type="month" value={fm} max={ym} onChange={e => e.target.value && setFm(e.target.value)} />{fm !== ym && <button className="ghost" onClick={() => setFm(ym)}>Current month</button>}</div>
-      <div className="grid"><div className="card"><div className="mut">New admissions</div><div className="big">{fx.n}</div></div>
-        <div className="card"><div className="mut">Collected</div><div className="big">{fx.rec}</div><div className="mut">Admission {fx.adm} · Tuition {fx.rec - fx.adm}</div></div>
+    {tab === 'cash flow' && <><div className="row" style={{ margin: '12px 0' }}><input type="month" value={fm} max={ym} onChange={e => e.target.value && setFm(e.target.value)} />{fm !== ym && <button className="ghost" onClick={() => setFm(ym)}>Current month</button>}<button className="ghost" disabled={fxLoad} onClick={loadCash}>{fxLoad ? 'Loading…' : '↻ Refresh'}</button></div>
+      {fxErr && <div className="card warn"><b>Some numbers could not load</b><div className="mut">{fxErr}</div></div>}
+      <div className="grid" style={{ opacity: fxLoad ? .5 : 1 }}>
+        <div className="card"><div className="mut">New admissions</div><div className="big">{fx.n}</div><div className="mut">{fx.n1} paid 1st month · {fx.n2} 1st month due</div></div>
+        <div className="card"><div className="mut">Collected</div><div className="big">{fx.rec}</div><div className="mut">Admission {fx.adm} · Tuition {fx.tui}</div></div>
         <div className="card"><div className="mut">Still to collect</div><div className="big">{fx.still ?? '—'}</div><div className="mut">unpaid months & first-month dues</div></div>
         <div className="card"><div className="mut">Expected total</div><div className="big">{fx.still == null ? '—' : fx.rec + fx.still}</div></div></div>
       <div className="card"><h3>Expenses · {fm}</h3>{[['sheetCost', 'Lecture sheets'], ['teacherCost', 'Teachers'], ['electricity', 'Electricity bill'], ['other', 'Other']].map(([k, l]) => <div key={k} className="row" style={{ justifyContent: 'space-between' }}><span>{l}</span><input type="number" style={{ width: 140 }} value={fin[k]} onChange={e => setFin({ ...fin, [k]: e.target.value })} /></div>)}
         <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}><b>Total expenses</b><b>{cost}</b></div><div className="row" style={{ justifyContent: 'space-between' }}><b>Profit (received − expenses)</b><b className={fx.rec - cost < 0 ? 'risk' : ''} style={{ fontSize: 22 }}>{fx.rec - cost}</b></div><div className="mut">If everything is collected: {fx.still == null ? '—' : fx.rec + fx.still - cost}</div>
-        <button style={{ marginTop: 10 }} onClick={safe(async () => { await setDoc(doc(db, 'finance', fm), { sheetCost: N(fin.sheetCost), teacherCost: N(fin.teacherCost), electricity: N(fin.electricity), other: N(fin.other), ...(fm === ym ? { dueSnap: fx.still } : {}) }, { merge: true }); audit('finance', fm); flash('Saved'); })}>Save month</button></div></>}
+        <button style={{ marginTop: 10 }} onClick={safe(async () => { await setDoc(doc(db, 'finance', fm), { sheetCost: N(fin.sheetCost), teacherCost: N(fin.teacherCost), electricity: N(fin.electricity), other: N(fin.other), ...(fm === ym ? { dueSnap: fx.still } : {}) }, { merge: true }); audit('finance', fm); flash('Saved'); })}>Save month</button></div>
+      <div className="card tw"><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Collections · {fm}</h3><button className="ghost" onClick={exportPays}>Download CSV</button></div>
+        <table><tbody>{fx.pays.slice(0, 50).map(x => { const st = names[x.studentUid] || {}; return <tr key={x.id}><td className="mut">{new Date(x.createdAt).toLocaleDateString('en-GB')}</td><td>{x.name || st.name || '—'} <span className="mut">{x.sid || st.sid || ''}</span></td><td><span className="chip">{x.type || 'monthly'}{x.forMonth ? ' · ' + monthLabel(x.forMonth) : ''}</span></td><td><b>{x.amount}</b></td></tr>; })}</tbody></table>
+        {!fx.pays.length && <p className="mut">No collections this month.</p>}{fx.pays.length > 50 && <p className="mut">Showing the latest 50 of {fx.pays.length} — download the CSV for all.</p>}</div></>}
     {tab === 'notify' && <div className="card" style={{ maxWidth: 520 }}><h3>Message one student</h3><input placeholder="Student ID (6 digits)" value={nt.sid} onChange={e => setNt({ ...nt, sid: e.target.value })} /><input placeholder="Title (optional)" style={{ width: '100%' }} value={nt.title || ''} onChange={e => setNt({ ...nt, title: e.target.value })} /><input placeholder="Message" style={{ width: '100%' }} value={nt.text} onChange={e => setNt({ ...nt, text: e.target.value })} /><button disabled={busy || nt.sid.length !== 6 || !nt.text} onClick={sendNote}>Send</button></div>}
     {tab === 'batches' && <><div style={{ margin: '12px 0' }}><button onClick={() => setBf(B0)}>+ New batch</button></div><Cards full /></>}
     {tab === 'logs' && <div className="card tw"><h3>Activity log</h3><table><tbody>{logs.map(l => <tr key={l.id}><td className="mut">{new Date(l.at).toLocaleString()}</td><td>{l.by}</td><td>{l.a}</td><td className="mut">{l.d}</td></tr>)}</tbody></table></div>}
