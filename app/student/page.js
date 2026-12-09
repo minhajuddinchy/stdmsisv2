@@ -11,6 +11,7 @@ const ym = ymBD();
 const gd = u => { const m = String(u).match(/drive\.google\.com\/file\/d\/([\w-]+)/) || String(u).match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/); return m ? `https://drive.google.com/uc?export=download&id=${m[1]}` : u; };
 const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
 const linkify = t => String(t).split(/(https?:\/\/[^\s]+)/g).map((x, i) => /^https?:\/\//.test(x) ? <a key={i} href={x} target="_blank" rel="noreferrer" style={{ color: 'var(--pri)', wordBreak: 'break-all' }}>{x}</a> : x);
+const mLabel = m => m ? new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 const uniq = a => [...new Map(a.map(x => [x.id, x])).values()];
 function Graph({ scores }) {
   const m = {}; scores.forEach(s => { (m[s.month] = m[s.month] || []).push(s.marks / s.total * 100); });
@@ -31,9 +32,9 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], pays: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
-  const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [] })); };
+  const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
   useEffect(() => onAuthStateChanged(auth, async u => {
     if (!u) return r.push('/login');
@@ -58,7 +59,7 @@ export default function Student() {
   const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => setOpen(!open)}>🔔{unread > 0 && <i className="badge">{unread}</i>}</button>
     {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>Notifications</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}>Mark all read</a>}</div>
       {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div></>}</div>;
-  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'results', 'attendance', 'resources', 'tools', 'password']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
+  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'results', 'attendance', 'resources', 'tools', 'profile']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {err && <div className="card warn"><b>Some data could not load ({err}).</b><div className="mut">Please tell your admin if this keeps happening.</div></div>}
     {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}>Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
     {tab === 'home' && <>
@@ -83,7 +84,11 @@ export default function Student() {
       {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span>📄 {x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} ⬇</span></a>)}
       {!d.sheets.length && <p className="mut">None yet.</p>}</div>}
     {tab === 'tools' && <Tools />}
-    {tab === 'password' && <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v6</div>
+    {tab === 'profile' && <>
+      <div className="card"><div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}><span className="logo" style={{ width: 52, height: 52, fontSize: 22, flex: 'none' }}>{(s.name || '?')[0]}</span><div style={{ minWidth: 0 }}><b style={{ fontSize: 18 }}>{s.name}</b><div className="mut">ID: {s.sid}</div><div className="mut">Class {s.classNo} [{d.batch}]</div></div></div></div>
+      {/* payment history: a new row appears as soon as the admin saves a payment */}
+      <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
+      <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div></>}
+    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v8</div>
   </Shell>;
 }

@@ -16,9 +16,12 @@ export async function GET(req) {
     const todayBD = new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
     const cs = await adminDb.collection('closures').where('aud', 'in', auds).get();
     const closed = [...new Set(cs.docs.flatMap(d => d.data().dates || []).filter(x => x >= todayBD))].sort();
+    // payment history for the profile page (students cannot read the payments collection directly)
+    const payments = (await adminDb.collection('payments').where('studentUid', '==', uid).get()).docs.map(d => d.data()).map(x => ({ type: x.type || 'monthly', month: x.forMonth || x.month || '', amount: x.amount, date: x.createdAt, sign: x.signedBy || '' }))
+      .sort((a, b) => (a.type === 'admission') - (b.type === 'admission') || b.month.localeCompare(a.month) || b.date - a.date);
     // remember the last login (the page asks with ?login=1 once per visit)
     if (new URL(req.url).searchParams.get('login')) adminDb.doc(`students/${uid}`).update({ lastLogin: Date.now() }).catch(() => { });
     const notes = n.filter(x => x.createdAt > fresh).slice(0, 60).map(x => ({ id: x.id, title: x.title || x.text || '', body: x.body || '', link: x.link || '', createdAt: x.createdAt, read: !!ids[x.id] }));
-    return Response.json({ notes, closed, sheets: sh.slice(0, 300).map(x => ({ id: x.id, title: x.title || '', url: x.url || '', createdAt: x.createdAt })) });
+    return Response.json({ notes, closed, payments, sheets: sh.slice(0, 300).map(x => ({ id: x.id, title: x.title || '', url: x.url || '', createdAt: x.createdAt })) });
   } catch (e) { return err(e); }
 }

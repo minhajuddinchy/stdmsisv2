@@ -21,6 +21,8 @@ const addM = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Da
 const monthLabel = m => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 // months shown as tick boxes: joining month ... current month + 2 (advance payment)
 const monthsOf = st => { const out = []; for (let m = st.joinMonth || ymOf(st.createdAt || Date.now()); m <= addM(ym, 2) && out.length < 60; m = addM(m, 1)) out.push(m); return out; };
+// merge payments saved together (same student, same moment) into ONE row: "admission + Dec 2026", "800 + 1200"
+const groupPays = pays => { const mp = new Map(), out = []; pays.forEach(x => { const k = x.studentUid + '|' + x.createdAt; let g = mp.get(k); if (!g) { g = { id: k, studentUid: x.studentUid, name: x.name, sid: x.sid, createdAt: x.createdAt, items: [] }; mp.set(k, g); out.push(g); } g.items.push(x); }); out.forEach(g => g.items.sort((a, b) => (a.type === 'admission' ? 0 : 1) - (b.type === 'admission' ? 0 : 1) || (a.forMonth || '').localeCompare(b.forMonth || ''))); return out; };
 const chunked = async fns => { for (let i = 0; i < fns.length; i += 450) { const b = writeBatch(db); fns.slice(i, i + 450).forEach(f => f(b)); await b.commit(); } };
 const Modal = ({ onClose, children }) => <div className="modal" onMouseDown={e => e.target === e.currentTarget && onClose()}><div className="card fade">{children}</div></div>;
 export default function Admin() {
@@ -28,7 +30,7 @@ export default function Admin() {
   const [bf, setBf] = useState(null), [sf, setSf] = useState(null), [editId, setEditId] = useState(null), [det, setDet] = useState(null), [q, setQ] = useState(''), [hit, setHit] = useState(null);
   const [kind, setKind] = useState('result'), [tg, setTg] = useState({ scope: 'class', classNo: 6, batchId: '' }), [p, setP] = useState({ title: '', total: 100, url: '', body: '' }), [pubS, setPubS] = useState([]), [exams, setExams] = useState([]), [marks, setMarks] = useState({}), [editExam, setEditExam] = useState(null);
   const [nt, setNt] = useState({ sid: '', text: '' }), [rt, setRt] = useState(''), [att, setAtt] = useState({}), [logs, setLogs] = useState([]);
-  const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ rec: 0, adm: 0, tui: 0, n: 0, n1: 0, n2: 0, still: 0, pays: [] }), [fxLoad, setFxLoad] = useState(false), [fxErr, setFxErr] = useState(''), [names, setNames] = useState({});
+  const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ rec: 0, adm: 0, tui: 0, n: 0, n1: 0, n2: 0, still: 0, pays: [] }), [fxLoad, setFxLoad] = useState(false), [fxErr, setFxErr] = useState(''), [names, setNames] = useState({}), [fpm, setFpm] = useState(null), [openM, setOpenM] = useState({}), [oldM, setOldM] = useState({});
   // results: drafts list, the open draft (dr), save state (sv), details form (rf), batch filter, credentials dialog (cr), closed-class dates (cl)
   const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), [tk, setTk] = useState([]), saveT = useRef();
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 6000); }; // type: 'ok' | 'err'
@@ -45,26 +47,27 @@ export default function Admin() {
   // ---------- Cash flow (one month) ----------
   // Every part loads on its own (allSettled), so one failing query shows a message instead of blanking the tab.
   // Only simple single-field queries are used, so no extra Firestore indexes are needed.
+  // older payments were saved without a name: look the students up (only for the rows we show)
+  const resolveNames = async arr => { const nm = {}; await Promise.all([...new Set(arr.slice(0, 50).filter(x => !x.name).map(x => x.studentUid))].map(async u => { try { const sd = await getDoc(doc(db, 'students', u)); if (sd.exists()) nm[u] = sd.data(); } catch { } })); setNames(n => ({ ...n, ...nm })); };
   const loadCash = async () => {
-    setFxLoad(true); const errs = [], cur = fm === ym;
+    setFxLoad(true); setOpenM({}); setOldM({}); const errs = [], cur = fm === ym;
     const t0 = Date.parse(fm + '-01T00:00:00+06:00'), t1 = Date.parse(addM(fm, 1) + '-01T00:00:00+06:00');
-    const [fd, pays, joined, dueAgg] = await Promise.allSettled([
+    const [fd, pays, joined, dueAgg, first] = await Promise.allSettled([
       getDoc(doc(db, 'finance', fm)),                                              // saved expenses
       list(query(collection(db, 'payments'), where('month', '==', fm))),           // money received in this month
       list(query(S, where('createdAt', '>=', t0), where('createdAt', '<', t1))),   // students admitted in this month
-      cur ? getAggregateFromServer(query(S, where('active', '==', true)), { t: sum('due') }) : Promise.resolve(null), // all outstanding dues
+      cur ? list(query(S, where('due', '>', 0))) : Promise.resolve(null), // only students who still owe money (no extra index needed)
+      list(query(collection(db, 'payments'), orderBy('createdAt', 'asc'), limit(1))), // oldest payment -> which earlier months exist
     ]);
     const ok = (r, name) => { if (r.status === 'fulfilled') return r.value; errs.push(`${name}: ${r.reason?.code || r.reason?.message}`); return null; };
     const d = ok(fd, 'expenses')?.data() || {}, P = ok(pays, 'payments') || [], J = ok(joined, 'admissions') || [], da = ok(dueAgg, 'dues');
-    let still = cur ? (da ? da.data().t || 0 : null) : (d.dueSnap ?? null); // past months use the month-end snapshot
-    if (cur && still == null) { try { still = (await list(S)).filter(x => x.active !== false).reduce((a, x) => a + N(x.due), 0); } catch (e) { errs.push('dues: ' + (e.code || e.message)); } }
+    let still = cur ? (da ? da.filter(x => x.active !== false).reduce((a, x) => a + N(x.due), 0) : null) : (d.dueSnap ?? null); // past months use the month-end snapshot
     P.sort((a, b) => b.createdAt - a.createdAt);
     const adm = P.filter(x => x.type === 'admission').reduce((a, x) => a + N(x.amount), 0), rec = P.reduce((a, x) => a + N(x.amount), 0);
     setFin({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0, ...d });
     setFx({ rec, adm, tui: rec - adm, n: J.length, n1: J.filter(x => x.firstPaid).length, n2: J.filter(x => !x.firstPaid).length, still, pays: P });
-    setFxErr(errs.join(' · ')); setFxLoad(false);
-    // names for the latest rows (older payments were saved without a name)
-    const nm = {}; await Promise.all([...new Set(P.slice(0, 50).map(x => x.studentUid))].map(async u => { try { const sd = await getDoc(doc(db, 'students', u)); if (sd.exists()) nm[u] = sd.data(); } catch { } })); setNames(nm);
+    setFxErr(errs.join(' · ')); setFxLoad(false); const fp = ok(first, 'first payment')?.[0]; setFpm(fp ? ymOf(fp.createdAt) : null);
+    resolveNames(P);
   };
   useEffect(() => { if (tab === 'cash flow') loadCash(); }, [tab, fm]);
   if (!ok) return <Skeleton />;
@@ -184,6 +187,11 @@ export default function Admin() {
   const Pick = <select value={bid} onChange={e => setBid(e.target.value)}>{batches.map(b => <option key={b.id} value={b.id}>Class {b.classNo} · {b.name}</option>)}</select>;
   const I = (o, set, k, ph, x = {}) => <input placeholder={ph} value={o[k]} onChange={e => set({ ...o, [k]: e.target.value })} {...x} />;
   const bOpts = sf ? batches.filter(b => b.classNo === +sf.classNo && (b.id === sf.batchId || !b.capacity || (cnt.per[b.id] ?? 0) < b.capacity)).sort((a, b) => (a.start || '').localeCompare(b.start || '')) : [];
+  // ---- collections table (one month) + collapsed earlier months ----
+  const payTable = pays => { const g = groupPays(pays); return <>{g.length ? <div className="tw"><table><tbody>{g.slice(0, 50).map(x => { const st = names[x.studentUid] || {}, tot = x.items.reduce((a, i) => a + N(i.amount), 0); return <tr key={x.id}><td className="mut">{new Date(x.createdAt).toLocaleDateString('en-GB')}</td><td>{x.name || st.name || '—'} <span className="mut">{x.sid || st.sid || ''}</span></td>
+    <td><span className="chip">{x.items.map(i => i.type === 'admission' ? 'admission' : (i.forMonth ? monthLabel(i.forMonth) : 'monthly')).join(' + ')}</span></td><td><b>{x.items.map(i => i.amount).join(' + ')}</b>{x.items.length > 1 && <span className="mut"> = {tot}</span>}</td></tr>; })}</tbody></table></div> : <p className="mut">No collections.</p>}{g.length > 50 && <p className="mut">Showing the latest 50 of {g.length} — download the CSV for all.</p>}</>; };
+  const prevMonths = []; for (let m = addM(fm, -1); fpm && m >= fpm && prevMonths.length < 24; m = addM(m, -1)) prevMonths.push(m);
+  const toggleMonth = async m => { const open = !openM[m]; setOpenM(o => ({ ...o, [m]: open })); if (open && !oldM[m]) { try { const P = await list(query(collection(db, 'payments'), where('month', '==', m))); P.sort((a, b) => b.createdAt - a.createdAt); setOldM(o => ({ ...o, [m]: { pays: P, total: P.reduce((a, x) => a + N(x.amount), 0) } })); resolveNames(P); } catch (e) { flash(e.message, 'err'); } } };
   const cost = N(fin.sheetCost) + N(fin.teacherCost) + N(fin.electricity) + N(fin.other), list_ = hit || students;
   const StudentRows = <div className="card tw"><table><tbody>{list_.map(s => <tr key={s.id} style={{ opacity: s.active ? 1 : .5 }}><td>{s.sid}</td><td><a style={{ cursor: 'pointer', color: 'var(--pri)', fontWeight: 500 }} onClick={() => openDet(s)}>{s.name}</a></td><td className="mut">{bn(s.batchId)}</td><td><div className="row">
     <button className="ghost" onClick={() => { setSf({ ...S0, ...s }); setEditId(s.id); }}>Edit</button>
@@ -256,9 +264,11 @@ export default function Admin() {
       <div className="card"><h3>Expenses · {fm}</h3>{[['sheetCost', 'Lecture sheets'], ['teacherCost', 'Teachers'], ['electricity', 'Electricity bill'], ['other', 'Other']].map(([k, l]) => <div key={k} className="row" style={{ justifyContent: 'space-between' }}><span>{l}</span><input type="number" style={{ width: 140 }} value={fin[k]} onChange={e => setFin({ ...fin, [k]: e.target.value })} /></div>)}
         <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}><b>Total expenses</b><b>{cost}</b></div><div className="row" style={{ justifyContent: 'space-between' }}><b>Profit (received − expenses)</b><b className={fx.rec - cost < 0 ? 'risk' : ''} style={{ fontSize: 22 }}>{fx.rec - cost}</b></div><div className="mut">If everything is collected: {fx.still == null ? '—' : fx.rec + fx.still - cost}</div>
         <button style={{ marginTop: 10 }} onClick={safe(async () => { await setDoc(doc(db, 'finance', fm), { sheetCost: N(fin.sheetCost), teacherCost: N(fin.teacherCost), electricity: N(fin.electricity), other: N(fin.other), ...(fm === ym ? { dueSnap: fx.still } : {}) }, { merge: true }); audit('finance', fm); flash('Saved'); })}>Save month</button></div>
-      <div className="card tw"><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Collections · {fm}</h3><button className="ghost" onClick={exportPays}>Download CSV</button></div>
-        <table><tbody>{fx.pays.slice(0, 50).map(x => { const st = names[x.studentUid] || {}; return <tr key={x.id}><td className="mut">{new Date(x.createdAt).toLocaleDateString('en-GB')}</td><td>{x.name || st.name || '—'} <span className="mut">{x.sid || st.sid || ''}</span></td><td><span className="chip">{x.type || 'monthly'}{x.forMonth ? ' · ' + monthLabel(x.forMonth) : ''}</span></td><td><b>{x.amount}</b></td></tr>; })}</tbody></table>
-        {!fx.pays.length && <p className="mut">No collections this month.</p>}{fx.pays.length > 50 && <p className="mut">Showing the latest 50 of {fx.pays.length} — download the CSV for all.</p>}</div></>}
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Collections · {monthLabel(fm)}</h3><button className="ghost" onClick={exportPays}>Download CSV</button></div>{payTable(fx.pays)}</div>
+      {/* earlier months stay collapsed below; click one to open it */}
+      {prevMonths.length > 0 && <div className="card"><h3>Earlier months</h3>{prevMonths.map(m => <div key={m} style={{ borderTop: '1px solid var(--bd)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', padding: '10px 0', cursor: 'pointer' }} onClick={() => toggleMonth(m)}><b>{monthLabel(m)}</b><span className="mut">{oldM[m] ? `Collected ${oldM[m].total}  ` : ''}{openM[m] ? '▲' : '▼'}</span></div>
+        {openM[m] && (oldM[m] ? payTable(oldM[m].pays) : <p className="mut">Loading…</p>)}</div>)}</div>}</>}
     {tab === 'notify' && <div className="card" style={{ maxWidth: 520 }}><h3>Message one student</h3><input placeholder="Student ID (6 digits)" value={nt.sid} onChange={e => setNt({ ...nt, sid: e.target.value })} /><input placeholder="Title (optional)" style={{ width: '100%' }} value={nt.title || ''} onChange={e => setNt({ ...nt, title: e.target.value })} /><input placeholder="Message" style={{ width: '100%' }} value={nt.text} onChange={e => setNt({ ...nt, text: e.target.value })} /><button disabled={busy || nt.sid.length !== 6 || !nt.text} onClick={sendNote}>Send</button></div>}
     {tab === 'batches' && <><div style={{ margin: '12px 0' }}><button onClick={() => setBf(B0)}>+ New batch</button></div><Cards full /></>}
     {tab === 'logs' && <div className="card tw"><h3>Activity log</h3><table><tbody>{logs.map(l => <tr key={l.id}><td className="mut">{new Date(l.at).toLocaleString()}</td><td>{l.by}</td><td>{l.a}</td><td className="mut">{l.d}</td></tr>)}</tbody></table></div>}
