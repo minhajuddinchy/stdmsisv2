@@ -11,3 +11,7 @@
 
 ## Flow
 Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> Attendance / Publish / Cash flow.
+
+## v7
+- Admission discount + 'first month paid' type; cash flow: new admissions, collected (admission/tuition), still to collect
+- Tuition month ticks in the student profile (sign & save, instant notification)

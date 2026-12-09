@@ -52,3 +52,9 @@ input:focus,select:focus,textarea:focus{outline:0;border-color:var(--pri);box-sh
   .bc{min-width:78vw}
 }
 @supports(padding:max(0px)){.wrap{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}
+
+/* ---- tuition month ticks ---- */
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin:8px 0}
+.mchip{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;cursor:pointer;font-weight:500;position:relative}
+.mchip input{position:absolute;right:8px;top:8px;margin:0;min-height:0}.mchip small{color:var(--mut);font-weight:400}
+.mchip.paid{background:color-mix(in srgb,var(--ok) 18%,transparent);cursor:default}.mchip.due{border-color:var(--bad)}.mchip.on{border-color:var(--pri);background:var(--soft)}

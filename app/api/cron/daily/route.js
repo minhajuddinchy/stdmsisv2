@@ -26,7 +26,7 @@ export async function GET(req) {
   };
 
   // Monthly fee: added to due on the 1st, once per student per month
-  if (day === 1) await pool(students.filter(s => s.fee > 0 && s.lastFee !== ym), 20, s => upd(s, { due: FieldValue.increment(s.fee), lastFee: ym }), alive);
+  if (day === 1) await pool(students.filter(s => s.fee > 0 && s.lastFee !== ym), 20, s => upd(s, { due: FieldValue.increment(s.paid?.[ym] ? 0 : s.fee), lastFee: ym }), alive);
   // Due reminders: 6th–8th, once per student per month (failed ones retry next day)
   if (day >= 6 && day <= 8) {
     const todo = students.filter(s => s.due > 0 && s.lastDueSms !== ym);
@@ -68,6 +68,6 @@ export async function GET(req) {
     const old = await adminDb.collection('notifications').where('createdAt', '<', Date.now() - 15 * 864e5).limit(400).get();
     if (!old.size) break; const b = adminDb.batch(); old.docs.forEach(d => b.delete(d.ref)); await b.commit();
   }
-  if (repYm) await adminDb.doc(`finance/${repYm}`).set({ expected: students.reduce((a, s) => a + (s.fee || 0), 0) }, { merge: true });
+  if (repYm) await adminDb.doc(`finance/${repYm}`).set({ expected: students.reduce((a, s) => a + (s.fee || 0), 0), dueSnap: students.reduce((a, s) => a + (s.due || 0), 0) }, { merge: true });
   return Response.json(log);
 }

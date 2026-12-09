@@ -2,8 +2,9 @@ import { randomInt, randomBytes } from 'crypto';
 import { adminDb, adminAuth } from '@/lib/admin';
 async function guard(req) {
   const tok = (req.headers.get('authorization') || '').replace('Bearer ', '');
-  const { uid } = await adminAuth.verifyIdToken(tok);
+  const { uid, email } = await adminAuth.verifyIdToken(tok);
   if (!(await adminDb.doc(`admins/${uid}`).get()).exists) throw new Error('forbidden');
+  return { uid, email };
 }
 const newPw = () => randomBytes(6).toString('base64url');
 const fail = e => Response.json({ error: String(e.message) }, { status: 400 });
@@ -12,7 +13,7 @@ const ymBD = () => new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 7);
 export async function POST(req) {
   let sid;
   try {
-    await guard(req);
+    const { email } = await guard(req);
     const b = await req.json();
     if (!b.name?.trim()) throw new Error('Name required');
     const batch = (await adminDb.doc(`batches/${b.batchId}`).get()).data();
@@ -25,13 +26,17 @@ export async function POST(req) {
     if (b.password && b.password.length < 6) throw new Error('Password needs 6+ characters');
     for (let i = 0; i < 20 && !sid; i++) { const c = String(randomInt(100000, 1000000)); try { await adminDb.doc(`sids/${c}`).create({ at: Date.now() }); sid = c; } catch { } }
     if (!sid) throw new Error('Could not allocate ID, retry');
-    const password = b.password || newPw(), ym = ymBD(), fee = Number(b.fee) || 0, adm = Number(b.admissionFee) || 0;
+    const password = b.password || newPw(), ym = ymBD(), fee = Number(b.fee) || 0, adm = Number(b.admissionFee) || 0, disc = Math.max(0, Number(b.discount) || 0), first = !!b.firstPaid, net = Math.max(0, adm - disc), now = Date.now();
     const u = await adminAuth.createUser({ email: `${sid}@sms.local`, password, displayName: b.name.trim() });
     await adminDb.doc(`students/${u.uid}`).set({
       sid, name: b.name.trim(), classNo: Number(b.classNo), batchId: b.batchId, phone: b.phone || '', parentPhone: pp,
-      fee, admissionFee: adm, due: fee, lastFee: ym, note: b.note || '', discountNote: b.discountNote || '', active: true,
+      fee, admissionFee: adm, discount: disc, firstPaid: first, due: first ? 0 : fee, lastFee: ym, joinMonth: ym, paid: first ? { [ym]: true } : {}, note: b.note || '', discountNote: b.discountNote || '', active: true,
       progSum: 0, progCount: 0, progress: null, lastPct: null, prevPct: null, createdAt: Date.now() });
-    if (adm > 0) await adminDb.collection('payments').add({ studentUid: u.uid, amount: adm, type: 'admission', month: ym, createdAt: Date.now() });
+    // Type 1 (first month paid): admission + first month are both collected now. Type 2: only admission; first month stays in `due`.
+    const pay = (amount, type, forMonth) => adminDb.collection('payments').add({ studentUid: u.uid, amount, type, forMonth: forMonth || null, month: ym, signedBy: email || '', createdAt: now });
+    if (net > 0) await pay(net, 'admission');
+    if (first && fee > 0) await pay(fee, 'monthly', ym);
+    if (net > 0 || (first && fee > 0)) await adminDb.collection('notifications').add({ studentUid: u.uid, aud: u.uid, title: 'Admission payment received', body: `Admission fee ${net} BDT${first ? ` and first month fee ${fee} BDT` : ''} received. Welcome!`, link: '', createdAt: now });
     return Response.json({ sid, password });
   } catch (e) { if (sid) await adminDb.doc(`sids/${sid}`).delete().catch(() => { }); return fail(e); }
 }
