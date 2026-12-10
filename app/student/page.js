@@ -6,6 +6,7 @@ import { collection, doc, getDoc, updateDoc, query, where } from 'firebase/fires
 import { auth, db, list } from '@/lib/firebase';
 import { ymBD } from '@/lib/date';
 import { Shell, Skeleton } from '@/components/Shell';
+import { Ic } from '@/components/Icon';
 const ym = ymBD();
 // Google Drive share link -> direct download link
 const gd = u => { const m = String(u).match(/drive\.google\.com\/file\/d\/([\w-]+)/) || String(u).match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/); return m ? `https://drive.google.com/uc?export=download&id=${m[1]}` : u; };
@@ -56,20 +57,20 @@ export default function Student() {
   const unread = d.notes.filter(n => !n.read).length;
   const markRead = async ids => { const todo = ids.filter(i => d.notes.find(n => n.id === i && !n.read)); if (!todo.length) return; setD(x => ({ ...x, notes: x.notes.map(n => todo.includes(n.id) ? { ...n, read: true } : n) })); try { await fetch('/api/student/read', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ ids: todo }) }); } catch { } };
   const openNote = n => { setNote(n); setOpen(false); markRead([n.id]); };
-  const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => setOpen(!open)}>🔔{unread > 0 && <i className="badge">{unread}</i>}</button>
-    {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>Notifications</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}>Mark all read</a>}</div>
+  const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => setOpen(!open)}><Ic n="notifications" />{unread > 0 && <i className="badge">{unread}</i>}</button>
+    {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>Notifications</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}><Ic n="done_all" s={16} /> Mark all read</a>}</div>
       {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div></>}</div>;
   return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'results', 'attendance', 'resources', 'tools', 'profile']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {err && <div className="card warn"><b>Some data could not load ({err}).</b><div className="mut">Please tell your admin if this keeps happening.</div></div>}
-    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}>Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
+    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}><Ic n="open_in_new" s={18} /> Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
     {tab === 'home' && <>
       {s.due > 0 && <div className="card warn"><b>Due payment: {s.due} BDT</b><div className="mut">Please pay by the 6th of the month.</div></div>}
-      {closedToday && <div className="card" style={{ background: '#FCE2E2', color: '#161a29' }}><b>🚫 Class is closed today</b></div>}
+      {closedToday && <div className="card" style={{ background: '#FCE2E2', color: '#161a29' }}><b><Ic n="event_busy" /> Class is closed today</b></div>}
       {/* routine first: today's row is yellow (#FFEE8C), red (#FCE2E2) when class is closed */}
       <div className="card tw"><h3>Class routine</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => {
         const items = d.routine.filter(i => i.day === w), hl = w === todayName && items.length ? (closedToday ? '#FCE2E2' : '#FFEE8C') : null, cs = hl ? { background: hl, color: '#161a29', fontWeight: 600 } : {};
-        return <tr key={w}><th style={cs}>{w}</th><td style={{ whiteSpace: 'normal', ...cs }}>{closedToday && hl ? '🚫 Closed today' : items.map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>; })}</tbody></table>
-        {d.closed.length > 0 && <p style={{ marginBottom: 0 }}>🚫 Class closed: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
+        return <tr key={w}><th style={cs}>{w}</th><td style={{ whiteSpace: 'normal', ...cs }}>{closedToday && hl ? 'Closed today' : items.map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>; })}</tbody></table>
+        {d.closed.length > 0 && <p style={{ marginBottom: 0 }}><Ic n="event_busy" s={18} /> Class closed: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
         {d.routineAt > 0 && <p className="mut" style={{ marginBottom: 0 }}>Last updated: {new Date(d.routineAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>}</div>
       <div className="grid" style={{ marginTop: 12 }}><div className="card"><div className="mut">This month</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div className="card"><div className="mut">Attendance</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div className="card"><div className="mut">Due</div><div className="big">{s.due || 0}</div></div></div>
       <div className="card"><h3>Monthly performance</h3><Graph scores={d.scores} /></div></>}
@@ -81,7 +82,7 @@ export default function Student() {
       {!d.scores.length && <div className="card mut">No results yet.</div>}</>}
     {tab === 'attendance' && <div className="card"><h3>Attendance {ym}: {pres}/{days.length}</h3><div className="bar"><i style={{ width: days.length ? pres / days.length * 100 + '%' : 0 }} /></div><div className="row" style={{ marginTop: 12 }}>{days.map(k => <span key={k} className="chip" style={{ width: 44, textAlign: 'center', padding: 6, background: d.att[k] ? 'color-mix(in srgb,var(--ok) 20%,transparent)' : 'color-mix(in srgb,var(--bad) 20%,transparent)' }}>{k}<br />{d.att[k] ? 'P' : 'A'}</span>)}</div></div>}
     {tab === 'resources' && <div className="card"><h3>Resources</h3><input placeholder="Search lecture sheets…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
-      {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span>📄 {x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} ⬇</span></a>)}
+      {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
       {!d.sheets.length && <p className="mut">None yet.</p>}</div>}
     {tab === 'tools' && <Tools />}
     {tab === 'profile' && <>
@@ -89,6 +90,6 @@ export default function Student() {
       {/* payment history: a new row appears as soon as the admin saves a payment */}
       <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div></>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v8</div>
+    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v9</div>
   </Shell>;
 }
