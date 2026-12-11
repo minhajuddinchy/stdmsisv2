@@ -1,5 +1,6 @@
 import { adminDb } from '@/lib/admin';
 import { who, err } from '@/lib/studentAuth';
+const cleanSign = t => String(t || '').split('@')[0].replace(/[0-9\u09E6-\u09EF]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
 export const dynamic = 'force-dynamic';
 // Notifications + lecture sheets for the signed-in student (read server-side, so no Firestore-rules headaches)
 export async function GET(req) {
@@ -17,7 +18,7 @@ export async function GET(req) {
     const cs = await adminDb.collection('closures').where('aud', 'in', auds).get();
     const closed = [...new Set(cs.docs.flatMap(d => d.data().dates || []).filter(x => x >= todayBD))].sort();
     // payment history for the profile page (students cannot read the payments collection directly)
-    const payments = (await adminDb.collection('payments').where('studentUid', '==', uid).get()).docs.map(d => d.data()).map(x => ({ type: x.type || 'monthly', month: x.forMonth || x.month || '', amount: x.amount, date: x.createdAt, sign: x.signedBy || '' }))
+    const payments = (await adminDb.collection('payments').where('studentUid', '==', uid).get()).docs.map(d => d.data()).map(x => ({ type: x.type || 'monthly', month: x.forMonth || x.month || '', amount: x.amount, date: x.createdAt, sign: cleanSign(x.signedBy) }))
       .sort((a, b) => (a.type === 'admission') - (b.type === 'admission') || b.month.localeCompare(a.month) || b.date - a.date);
     // remember the last login (the page asks with ?login=1 once per visit)
     if (new URL(req.url).searchParams.get('login')) adminDb.doc(`students/${uid}`).update({ lastLogin: Date.now() }).catch(() => { });

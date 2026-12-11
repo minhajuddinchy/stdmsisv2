@@ -5,22 +5,26 @@ import { onAuthStateChanged, signOut, updatePassword } from 'firebase/auth';
 import { collection, doc, getDoc, updateDoc, query, where } from 'firebase/firestore';
 import { auth, db, list } from '@/lib/firebase';
 import { ymBD } from '@/lib/date';
-import { Shell, Skeleton } from '@/components/Shell';
+import { Shell, Skeleton, useTab } from '@/components/Shell';
 import { Ic } from '@/components/Icon';
 const ym = ymBD();
 // Google Drive share link -> direct download link
 const gd = u => { const m = String(u).match(/drive\.google\.com\/file\/d\/([\w-]+)/) || String(u).match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/); return m ? `https://drive.google.com/uc?export=download&id=${m[1]}` : u; };
 const ago = t => { const m = Math.floor((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
 const linkify = t => String(t).split(/(https?:\/\/[^\s]+)/g).map((x, i) => /^https?:\/\//.test(x) ? <a key={i} href={x} target="_blank" rel="noreferrer" style={{ color: 'var(--pri)', wordBreak: 'break-all' }}>{x}</a> : x);
+const STAB = ['home', 'results', 'attendance', 'resources', 'tools', 'profile'];
+const sdate = x => x.date || new Date(x.createdAt + 6 * 36e5).toISOString().slice(0, 10); // exam date (older results fall back to the publish date)
 const mLabel = m => m ? new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 const uniq = a => [...new Map(a.map(x => [x.id, x])).values()];
-function Graph({ scores }) {
-  const m = {}; scores.forEach(s => { (m[s.month] = m[s.month] || []).push(s.marks / s.total * 100); });
-  const pts = Object.keys(m).sort().map(k => [k, Math.round(m[k].reduce((a, b) => a + b) / m[k].length)]);
-  if (!pts.length) return <p className="mut">No results yet.</p>;
-  const x = i => 30 + i * (pts.length > 1 ? 280 / (pts.length - 1) : 0), y = v => 130 - v * 1.2;
-  return <svg viewBox="0 0 340 160" width="100%" style={{ maxWidth: 520, display: 'block' }}><polyline fill="none" stroke="var(--pri)" strokeWidth="3" strokeLinejoin="round" points={pts.map((p, i) => `${x(i)},${y(p[1])}`).join(' ')} />
-    {pts.map((p, i) => <g key={p[0]}><circle cx={x(i)} cy={y(p[1])} r="4" fill="var(--pri)" /><text x={x(i)} y={y(p[1]) - 9} fontSize="10" textAnchor="middle" fill="var(--tx)">{p[1]}%</text><text x={x(i)} y="152" fontSize="9" textAnchor="middle" fill="var(--mut)">{p[0]}</text></g>)}</svg>;
+// exam-by-exam chart for one month: equal spacing on the x axis (exam dates), y axis = percentage
+function Graph({ items }) {
+  if (!items.length) return <p className="mut">No exams in this month.</p>;
+  const pts = [...items].sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt).map(x => ({ d: sdate(x).slice(8) + '/' + sdate(x).slice(5, 7), v: Math.round(x.marks / x.total * 100) }));
+  const n = pts.length, W = Math.max(320, 64 * n + 56), H = 200, L = 38, R = 14, T = 16, B = 34, step = n > 1 ? (W - L - R) / (n - 1) : 0, X = i => n > 1 ? L + i * step : (W + L - R) / 2, Y = v => T + (100 - v) * (H - T - B) / 100;
+  return <div className="tw"><svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: W, height: 'auto', display: 'block' }}>
+    {[0, 25, 50, 75, 100].map(g => <g key={g}><line x1={L} x2={W - R} y1={Y(g)} y2={Y(g)} stroke="var(--bd)" /><text x={L - 6} y={Y(g) + 3} fontSize="10" textAnchor="end" fill="var(--mut)">{g}%</text></g>)}
+    {n > 1 && <polyline fill="none" stroke="var(--pri)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={pts.map((p, i) => `${X(i)},${Y(p.v)}`).join(' ')} />}
+    {pts.map((p, i) => <g key={i}><circle cx={X(i)} cy={Y(p.v)} r="4.5" fill="var(--pri)" /><text x={X(i)} y={Y(p.v) - 9} fontSize="11" textAnchor="middle" fill="var(--tx)">{p.v}%</text><text x={X(i)} y={H - 12} fontSize="10" textAnchor="middle" fill="var(--mut)">{p.d}</text></g>)}</svg></div>;
 }
 function Tools() {
   const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
@@ -33,7 +37,7 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useState('home'), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], pays: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], pays: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
   const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
@@ -54,13 +58,15 @@ export default function Student() {
   const days = Object.keys(d.att).sort(), pres = days.filter(k => d.att[k]).length;
   // today in Bangladesh time -> used to highlight today's routine row
   const bdNow = new Date(Date.now() + 6 * 36e5), ymdBD = bdNow.toISOString().slice(0, 10), todayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][bdNow.getUTCDay()], closedToday = d.closed.includes(ymdBD);
+  const sm = [...new Set([ym, ...d.scores.map(x => x.month).filter(Boolean)])].sort().reverse(); // months that have exams (for the month pickers)
+  const logout = () => signOut(auth).then(() => r.push('/login'));
   const unread = d.notes.filter(n => !n.read).length;
   const markRead = async ids => { const todo = ids.filter(i => d.notes.find(n => n.id === i && !n.read)); if (!todo.length) return; setD(x => ({ ...x, notes: x.notes.map(n => todo.includes(n.id) ? { ...n, read: true } : n) })); try { await fetch('/api/student/read', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ ids: todo }) }); } catch { } };
   const openNote = n => { setNote(n); setOpen(false); markRead([n.id]); };
   const bell = <div className="bellw"><button className="icon" aria-label="Notifications" onClick={() => setOpen(!open)}><Ic n="notifications" />{unread > 0 && <i className="badge">{unread}</i>}</button>
     {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>Notifications</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}><Ic n="done_all" s={16} /> Mark all read</a>}</div>
       {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">No notifications.</p>}</div></>}</div>;
-  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={['home', 'results', 'attendance', 'resources', 'tools', 'profile']} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
+  return <Shell title={s.name} sub={`Class ${s.classNo} · ${d.batch} · ID ${s.sid}`} right={bell} tabs={STAB} tab={tab} setTab={setTab} toast={toast}> 
     {err && <div className="card warn"><b>Some data could not load ({err}).</b><div className="mut">Please tell your admin if this keeps happening.</div></div>}
     {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}><Ic n="open_in_new" s={18} /> Open link</button>}<button className="ghost" onClick={() => setNote(null)}>Close</button></div></div></div>}
     {tab === 'home' && <>
@@ -73,13 +79,15 @@ export default function Student() {
         {d.closed.length > 0 && <p style={{ marginBottom: 0 }}><Ic n="event_busy" s={18} /> Class closed: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
         {d.routineAt > 0 && <p className="mut" style={{ marginBottom: 0 }}>Last updated: {new Date(d.routineAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>}</div>
       <div className="grid" style={{ marginTop: 12 }}><div className="card"><div className="mut">This month</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div className="card"><div className="mut">Attendance</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div className="card"><div className="mut">Due</div><div className="big">{s.due || 0}</div></div></div>
-      <div className="card"><h3>Monthly performance</h3><Graph scores={d.scores} /></div></>}
-    {tab === 'results' && <>{[...d.scores].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt).map(x => <div key={x.id} className="card">
-      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><div><b>{x.title}</b><div className="mut">{[x.subject, x.date || x.month].filter(Boolean).join(' · ')}</div></div><div className="big">{Math.round(x.marks / x.total * 100)}%</div></div>
-      <div className="grid" style={{ marginTop: 10, gridTemplateColumns: 'repeat(auto-fit,minmax(96px,1fr))' }}>
-        {x.cq != null && <div><div className="mut">CQ</div><b>{x.cq}/{x.cqMax}</b></div>}{x.mcq != null && <div><div className="mut">MCQ</div><b>{x.mcq}/{x.mcqMax}</b></div>}<div><div className="mut">Total</div><b>{x.marks}/{x.total}</b></div>
-        {x.rankBatch && <div><div className="mut">Batch rank</div><b>{x.rankBatch}</b><span className="mut"> / {x.nBatch}</span></div>}{x.rankClass && <div><div className="mut">Class rank</div><b>{x.rankClass}</b><span className="mut"> / {x.nClass}</span></div>}</div></div>)}
-      {!d.scores.length && <div className="card mut">No results yet.</div>}</>}
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 style={{ margin: 0 }}>Monthly performance</h3><select value={gm} onChange={e => setGm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div><Graph items={d.scores.filter(x => x.month === gm)} /></div></>}
+    {tab === 'results' && (() => { const list = d.scores.filter(x => x.month === rm).sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt); return <>
+      <div className="row" style={{ margin: '12px 0', justifyContent: 'space-between' }}><b>Exam results</b><select value={rm} onChange={e => setRm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div>
+      {list.map((x, i) => <div key={x.id} className="card">
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><div style={{ minWidth: 0 }}><span className="chip">#{i + 1}</span> <b>{x.title}</b><div className="mut">{[x.subject, sdate(x)].filter(Boolean).join(' · ')}</div></div><div className="big">{Math.round(x.marks / x.total * 100)}%</div></div>
+        <div className="grid" style={{ marginTop: 10, gridTemplateColumns: 'repeat(auto-fit,minmax(96px,1fr))' }}>
+          {x.cq != null && <div><div className="mut">CQ</div><b>{x.cq}/{x.cqMax}</b></div>}{x.mcq != null && <div><div className="mut">MCQ</div><b>{x.mcq}/{x.mcqMax}</b></div>}<div><div className="mut">Total</div><b>{x.marks}/{x.total}</b></div>
+          {x.rankBatch && <div><div className="mut">Batch rank</div><b>{x.rankBatch}</b><span className="mut"> / {x.nBatch}</span></div>}{x.rankClass && <div><div className="mut">Class rank</div><b>{x.rankClass}</b><span className="mut"> / {x.nClass}</span></div>}</div></div>)}
+      {!list.length && <div className="card mut">No exams in this month.</div>}</>; })()}
     {tab === 'attendance' && <div className="card"><h3>Attendance {ym}: {pres}/{days.length}</h3><div className="bar"><i style={{ width: days.length ? pres / days.length * 100 + '%' : 0 }} /></div><div className="row" style={{ marginTop: 12 }}>{days.map(k => <span key={k} className="chip" style={{ width: 44, textAlign: 'center', padding: 6, background: d.att[k] ? 'color-mix(in srgb,var(--ok) 20%,transparent)' : 'color-mix(in srgb,var(--bad) 20%,transparent)' }}>{k}<br />{d.att[k] ? 'P' : 'A'}</span>)}</div></div>}
     {tab === 'resources' && <div className="card"><h3>Resources</h3><input placeholder="Search lecture sheets…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
       {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
@@ -89,7 +97,8 @@ export default function Student() {
       <div className="card"><div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}><span className="logo" style={{ width: 52, height: 52, fontSize: 22, flex: 'none' }}>{(s.name || '?')[0]}</span><div style={{ minWidth: 0 }}><b style={{ fontSize: 18 }}>{s.name}</b><div className="mut">ID: {s.sid}</div><div className="mut">Class {s.classNo} [{d.batch}]</div></div></div></div>
       {/* payment history: a new row appears as soon as the admin saves a payment */}
       <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
-      <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div></>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v9</div>
+      <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>
+      <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> Log out</button></>}
+    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v10</div>
   </Shell>;
 }
