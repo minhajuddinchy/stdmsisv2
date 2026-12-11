@@ -5,6 +5,7 @@ import { signInWithEmailAndPassword, onAuthStateChanged, setPersistence, browser
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { Shell, Skeleton } from '@/components/Shell';
+import { appReady } from '@/lib/ready';
 const HK = 'loginHistory'; // only IDs/emails are remembered on this device — never passwords
 const readHist = () => { try { return JSON.parse(localStorage.getItem(HK) || '[]'); } catch { return []; } };
 export default function Login() {
@@ -12,7 +13,7 @@ export default function Login() {
   useEffect(() => {
     setHist(readHist());
     // already signed in (remembered session)? go straight to the right dashboard
-    return onAuthStateChanged(auth, async u => { if (!u) return setChecking(false); r.replace((await getDoc(doc(db, 'admins', u.uid))).exists() ? '/admin' : '/student'); });
+    return onAuthStateChanged(auth, async u => { if (!u) { setChecking(false); appReady(); return; } r.replace((await getDoc(doc(db, 'admins', u.uid))).exists() ? '/admin' : '/student'); });
   }, []);
   async function go(e) {
     e.preventDefault(); setErr(''); setBusy(true);

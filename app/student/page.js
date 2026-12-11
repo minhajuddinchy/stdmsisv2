@@ -1,11 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { onAuthStateChanged, signOut, updatePassword } from 'firebase/auth';
 import { collection, doc, getDoc, updateDoc, query, where } from 'firebase/firestore';
 import { auth, db, list } from '@/lib/firebase';
 import { ymBD } from '@/lib/date';
 import { Shell, Skeleton, useTab } from '@/components/Shell';
+import { appReady } from '@/lib/ready';
 import { Ic } from '@/components/Icon';
 const ym = ymBD();
 // Google Drive share link -> direct download link
@@ -16,15 +17,24 @@ const STAB = ['home', 'results', 'attendance', 'resources', 'tools', 'profile'];
 const sdate = x => x.date || new Date(x.createdAt + 6 * 36e5).toISOString().slice(0, 10); // exam date (older results fall back to the publish date)
 const mLabel = m => m ? new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 const uniq = a => [...new Map(a.map(x => [x.id, x])).values()];
-// exam-by-exam chart for one month: equal spacing on the x axis (exam dates), y axis = percentage
+// Performance chart for ONE month (one point per exam).
+//  x axis: exam dates in date order at EQUAL distances (first exam at the left end)    y axis: percentage (marks / full marks)
+// It measures its own width, so it fits any screen; with many exams it keeps a minimum gap between points and scrolls sideways.
+// Tap / click a point to see that exam's details (the latest exam is selected by default).
 function Graph({ items }) {
-  if (!items.length) return <p className="mut">No exams in this month.</p>;
-  const pts = [...items].sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt).map(x => ({ d: sdate(x).slice(8) + '/' + sdate(x).slice(5, 7), v: Math.round(x.marks / x.total * 100) }));
-  const n = pts.length, W = Math.max(320, 64 * n + 56), H = 200, L = 38, R = 14, T = 16, B = 34, step = n > 1 ? (W - L - R) / (n - 1) : 0, X = i => n > 1 ? L + i * step : (W + L - R) / 2, Y = v => T + (100 - v) * (H - T - B) / 100;
-  return <div className="tw"><svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: W, height: 'auto', display: 'block' }}>
-    {[0, 25, 50, 75, 100].map(g => <g key={g}><line x1={L} x2={W - R} y1={Y(g)} y2={Y(g)} stroke="var(--bd)" /><text x={L - 6} y={Y(g) + 3} fontSize="10" textAnchor="end" fill="var(--mut)">{g}%</text></g>)}
-    {n > 1 && <polyline fill="none" stroke="var(--pri)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={pts.map((p, i) => `${X(i)},${Y(p.v)}`).join(' ')} />}
-    {pts.map((p, i) => <g key={i}><circle cx={X(i)} cy={Y(p.v)} r="4.5" fill="var(--pri)" /><text x={X(i)} y={Y(p.v) - 9} fontSize="11" textAnchor="middle" fill="var(--tx)">{p.v}%</text><text x={X(i)} y={H - 12} fontSize="10" textAnchor="middle" fill="var(--mut)">{p.d}</text></g>)}</svg></div>;
+  const box = useRef(null), [w, setW] = useState(320), [sel, setSel] = useState(null);
+  useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setW(Math.floor(el.clientWidth))); ro.observe(el); setW(Math.floor(el.clientWidth)); return () => ro.disconnect(); }, []);
+  const pts = [...items].sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt).map(x => ({ d: sdate(x).slice(8) + '/' + sdate(x).slice(5, 7), v: Math.round(x.marks / x.total * 100), t: x.title, m: x.marks, tot: x.total }));
+  const n = pts.length, L = 38, R = 18, T = 18, B = 32, H = 200, GAP = 46;
+  const W = Math.max(w, 240, n > 1 ? L + R + (n - 1) * GAP : 0), step = n > 1 ? (W - L - R) / (n - 1) : 0;
+  const X = i => n > 1 ? L + i * step : (L + W - R) / 2, Y = v => T + (100 - v) * (H - T - B) / 100, cur = sel != null && pts[sel] ? sel : n - 1;
+  useEffect(() => { setSel(null); if (box.current) box.current.scrollLeft = box.current.scrollWidth; }, [items.length, W]); // new month -> reset, show the latest exams
+  return <div ref={box} className="tw">{!n ? <p className="mut">No exams in this month.</p> : <>
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
+      {[0, 25, 50, 75, 100].map(g => <g key={g}><line x1={L} x2={W - R} y1={Y(g)} y2={Y(g)} stroke="var(--bd)" /><text x={L - 6} y={Y(g) + 3} fontSize="10" textAnchor="end" fill="var(--mut)">{g}%</text></g>)}
+      {n > 1 && <><polygon points={`${X(0)},${Y(0)} ${pts.map((p, i) => `${X(i)},${Y(p.v)}`).join(' ')} ${X(n - 1)},${Y(0)}`} fill="var(--pri)" opacity=".08" /><polyline fill="none" stroke="var(--pri)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={pts.map((p, i) => `${X(i)},${Y(p.v)}`).join(' ')} /></>}
+      {pts.map((p, i) => <g key={i} onClick={() => setSel(i)} style={{ cursor: 'pointer' }}><circle cx={X(i)} cy={Y(p.v)} r="16" fill="transparent" /><circle cx={X(i)} cy={Y(p.v)} r={i === cur ? 6 : 4.5} fill="var(--pri)" stroke="var(--card)" strokeWidth="2" /><text x={X(i)} y={Y(p.v) - 11} fontSize="11" fontWeight={i === cur ? 700 : 400} textAnchor="middle" fill="var(--tx)">{p.v}%</text><text x={X(i)} y={H - 10} fontSize="10" textAnchor="middle" fill="var(--mut)">{p.d}</text></g>)}</svg></>}
+    {n > 0 && <div className="mut" style={{ marginTop: 6, position: 'sticky', left: 0 }}>{pts[cur].d} · {pts[cur].t} · {pts[cur].m}/{pts[cur].tot} ({pts[cur].v}%)</div>}</div>;
 }
 function Tools() {
   const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
@@ -51,6 +61,7 @@ export default function Student() {
     setD(x => ({ ...x, scores, routine: rt[0]?.items || [], routineAt: rt[0]?.updatedAt || 0, att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' }));
     try { await loadFeed(true); } catch (e) { errs.push('notifications: ' + e.message); }
     setErr(errs.length ? [...new Set(errs)].join(' · ') : '');
+    appReady(); // first screen is ready -> the splash screen can go
   }), []);
   useEffect(() => { if (!s) return; const f = () => document.visibilityState === 'visible' && loadFeed().catch(() => { }); const i = setInterval(f, 90000); window.addEventListener('focus', f); return () => { clearInterval(i); window.removeEventListener('focus', f); }; }, [s]);
   if (!s) return <Skeleton />;
@@ -99,6 +110,6 @@ export default function Student() {
       <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>
       <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> Log out</button></>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v10</div>
+    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v11</div>
   </Shell>;
 }

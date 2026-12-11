@@ -7,6 +7,7 @@ import { auth, db, list } from '@/lib/firebase';
 import { ymBD, dayBD } from '@/lib/date';
 import { printHTML, esc } from '@/lib/print';
 import { Shell, Skeleton, useTab } from '@/components/Shell';
+import { appReady } from '@/lib/ready';
 import { Ic } from '@/components/Icon';
 import { dialog } from '@/lib/dialog';
 const ym = ymBD(), today = dayBD(), CLS = [6, 7, 8, 9, 10], DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -42,7 +43,7 @@ export default function Admin() {
   const S = collection(db, 'students'), count = async q => (await getCountFromServer(q)).data().count;
   const loadB = async () => { const b = await list(collection(db, 'batches')); setB(b); setBid(x => x || b[0]?.id || ''); const per = {}; await Promise.all(b.map(async x => per[x.id] = await count(query(S, where('batchId', '==', x.id), where('active', '==', true))))); setCnt({ active: await count(query(S, where('active', '==', true))), per }); };
   const loadS = async () => { if (bid) setS((await list(query(S, where('batchId', '==', bid)))).sort((a, b) => a.sid.localeCompare(b.sid))); };
-  useEffect(() => onAuthStateChanged(auth, async u => { if (!u) return r.push('/login'); if (!(await getDoc(doc(db, 'admins', u.uid))).exists()) return r.push('/student'); setOk(true); loadB(); }), []);
+  useEffect(() => onAuthStateChanged(auth, async u => { if (!u) return r.push('/login'); if (!(await getDoc(doc(db, 'admins', u.uid))).exists()) return r.push('/student'); setOk(true); loadB().finally(appReady); }), []);
   useEffect(() => { if (!bid) return; loadS(); setAtt({}); getDoc(doc(db, 'routines', bid)).then(d => setRt((d.data()?.items || []).map(i => `${i.day}|${i.time}|${i.subject}`).join('\n'))); }, [bid]);
   useEffect(() => { if (tab === 'logs') list(query(collection(db, 'auditLogs'), orderBy('at', 'desc'), limit(50))).then(setLogs); }, [tab]);
   useEffect(() => { if (tab === 'batches' && batches.length) (async () => { const o = {}; await Promise.all(batches.map(async b => { const [a, at] = await Promise.all([getAggregateFromServer(query(S, where('batchId', '==', b.id)), { r: average('progress') }), getDoc(doc(db, 'attendanceDays', `${b.id}_${ym}`))]); let pr = 0, t = 0; Object.values(at.data()?.days || {}).forEach(x => { pr += x.present; t += x.total; }); o[b.id] = { res: a.data().r, att: t ? Math.round(pr / t * 100) : null }; })); setPerf(o); })(); }, [tab, batches]);
