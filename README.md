@@ -15,3 +15,8 @@ Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> 
 ## v7
 - Admission discount + 'first month paid' type; cash flow: new admissions, collected (admission/tuition), still to collect
 - Tuition month ticks in the student profile (sign & save, instant notification)
+
+## v12
+- Result "Upload sheet" (xlsx/csv) + ID-first manual entry; attendance calendar; paging (10/page, logs 20/page); search by ID/name/mobile
+- Auto warning at 3 unpaid months, auto-deactivation when more than 3 (cron)
+- Replace `public/logo.png` and `public/stdmsis-favicon.png` with your own images (same names). Edit developer details in `lib/info.js`.

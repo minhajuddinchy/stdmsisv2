@@ -7,6 +7,7 @@ import { auth, db, list } from '@/lib/firebase';
 import { ymBD } from '@/lib/date';
 import { Shell, Skeleton, useTab } from '@/components/Shell';
 import { appReady } from '@/lib/ready';
+import { APP_VERSION } from '@/lib/info';
 import { Ic } from '@/components/Icon';
 const ym = ymBD();
 // Google Drive share link -> direct download link
@@ -36,6 +37,20 @@ function Graph({ items }) {
       {pts.map((p, i) => <g key={i} onClick={() => setSel(i)} style={{ cursor: 'pointer' }}><circle cx={X(i)} cy={Y(p.v)} r="16" fill="transparent" /><circle cx={X(i)} cy={Y(p.v)} r={i === cur ? 6 : 4.5} fill="var(--pri)" stroke="var(--card)" strokeWidth="2" /><text x={X(i)} y={Y(p.v) - 11} fontSize="11" fontWeight={i === cur ? 700 : 400} textAnchor="middle" fill="var(--tx)">{p.v}%</text><text x={X(i)} y={H - 10} fontSize="10" textAnchor="middle" fill="var(--mut)">{p.d}</text></g>)}</svg></>}
     {n > 0 && <div className="mut" style={{ marginTop: 6, position: 'sticky', left: 0 }}>{pts[cur].d} · {pts[cur].t} · {pts[cur].m}/{pts[cur].tot} ({pts[cur].v}%)</div>}</div>;
 }
+// Monthly attendance calendar (week starts on Saturday).
+//  green dot = present, red dot = absent, blue dot = class closed by notice. Class days come from the batch routine; other days are dimmed.
+function AttCal({ attMap, routine, closed }) {
+  const [m, setM] = useState(ym), [y, mo] = m.split('-').map(Number), dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(), lead = (new Date(Date.UTC(y, mo - 1, 1)).getUTCDay() + 1) % 7;
+  const NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], classDays = new Set(routine.map(i => i.day)), rec = attMap[m] || {}, min = Object.keys(attMap).sort()[0] || ym, todayStr = new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
+  const shift = k => setM(new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7)), P = Object.values(rec).filter(Boolean).length, A = Object.values(rec).length - P;
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: dim }, (_, i) => i + 1)];
+  return <>
+    <div className="row" style={{ justifyContent: 'space-between' }}><button className="icon" aria-label="Previous month" disabled={m <= min} onClick={() => shift(-1)}><Ic n="chevron_left" /></button><b>{new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</b><button className="icon" aria-label="Next month" disabled={m >= ym} onClick={() => shift(1)}><Ic n="chevron_right" /></button></div>
+    <div className="cal">{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => <div key={w} className="h">{w}</div>)}
+      {cells.map((dd, i) => { if (dd === null) return <div key={'e' + i} />; const key = String(dd).padStart(2, '0'), date = `${m}-${key}`, isClass = classDays.has(NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]), dot = closed.includes(date) ? 'b' : rec[key] === true ? 'g' : rec[key] === false ? 'r' : '';
+        return <div key={dd} className={'d' + (isClass || dot ? '' : ' off') + (date === todayStr ? ' today' : '')}><span>{dd}</span>{dot && <i className={'dotc ' + dot} />}</div>; })}</div>
+    <div className="row mut" style={{ gap: 14 }}><span><i className="dotc g" style={{ display: 'inline-block' }} /> Present {P}</span><span><i className="dotc r" style={{ display: 'inline-block' }} /> Absent {A}</span><span><i className="dotc b" style={{ display: 'inline-block' }} /> Class closed</span></div></>;
+}
 function Tools() {
   const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
   useEffect(() => { try { setTodos(JSON.parse(localStorage.todos || '[]')); } catch { } }, []);
@@ -47,9 +62,9 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], pays: [], att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
-  const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], pays: j.payments || [] })); };
+  const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], closedAll: j.closedAll || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
   useEffect(() => onAuthStateChanged(auth, async u => {
     if (!u) return r.push('/login');
@@ -58,7 +73,7 @@ export default function Student() {
     const errs = [], L = (n, p) => p.catch(e => { console.error(n, e); errs.push(n + ': ' + (e.code || e.message)); return []; });
     const C = n => collection(db, n), mine = where('studentUid', '==', u.uid);
     const [scores, att, rt, bt] = await Promise.all([L('scores', list(query(C('scores'), mine))), L('attendance', list(query(C('attendance'), mine))), L('routines', list(query(C('routines'), where('batchId', '==', me.batchId)))), getDoc(doc(db, 'batches', me.batchId)).catch(() => ({ data: () => ({}) }))]);
-    setD(x => ({ ...x, scores, routine: rt[0]?.items || [], routineAt: rt[0]?.updatedAt || 0, att: att.find(a => a.month === ym)?.days || {}, batch: bt.data()?.name || '' }));
+    setD(x => ({ ...x, scores, routine: rt[0]?.items || [], routineAt: rt[0]?.updatedAt || 0, att: att.find(a => a.month === ym)?.days || {}, attMap: Object.fromEntries(att.map(a => [a.month, a.days || {}])), batch: bt.data()?.name || '' }));
     try { await loadFeed(true); } catch (e) { errs.push('notifications: ' + e.message); }
     setErr(errs.length ? [...new Set(errs)].join(' · ') : '');
     appReady(); // first screen is ready -> the splash screen can go
@@ -99,7 +114,7 @@ export default function Student() {
           {x.cq != null && <div><div className="mut">CQ</div><b>{x.cq}/{x.cqMax}</b></div>}{x.mcq != null && <div><div className="mut">MCQ</div><b>{x.mcq}/{x.mcqMax}</b></div>}<div><div className="mut">Total</div><b>{x.marks}/{x.total}</b></div>
           {x.rankBatch && <div><div className="mut">Batch rank</div><b>{x.rankBatch}</b><span className="mut"> / {x.nBatch}</span></div>}{x.rankClass && <div><div className="mut">Class rank</div><b>{x.rankClass}</b><span className="mut"> / {x.nClass}</span></div>}</div></div>)}
       {!list.length && <div className="card mut">No exams in this month.</div>}</>; })()}
-    {tab === 'attendance' && <div className="card"><h3>Attendance {ym}: {pres}/{days.length}</h3><div className="bar"><i style={{ width: days.length ? pres / days.length * 100 + '%' : 0 }} /></div><div className="row" style={{ marginTop: 12 }}>{days.map(k => <span key={k} className="chip" style={{ width: 44, textAlign: 'center', padding: 6, background: d.att[k] ? 'color-mix(in srgb,var(--ok) 20%,transparent)' : 'color-mix(in srgb,var(--bad) 20%,transparent)' }}>{k}<br />{d.att[k] ? 'P' : 'A'}</span>)}</div></div>}
+    {tab === 'attendance' && <div className="card"><AttCal attMap={d.attMap} routine={d.routine} closed={d.closedAll} /></div>}
     {tab === 'resources' && <div className="card"><h3>Resources</h3><input placeholder="Search lecture sheets…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
       {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
       {!d.sheets.length && <p className="mut">None yet.</p>}</div>}
@@ -109,7 +124,7 @@ export default function Student() {
       {/* payment history: a new row appears as soon as the admin saves a payment */}
       <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>
-      <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> Log out</button></>}
-    <div className="mut" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>v11</div>
+      <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> Log out</button>
+      <div className="mut" style={{ textAlign: 'center', marginTop: 20, fontSize: 12 }}>Version {APP_VERSION}<br />Developed by synapsedev</div></>}
   </Shell>;
 }

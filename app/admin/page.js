@@ -8,6 +8,7 @@ import { ymBD, dayBD } from '@/lib/date';
 import { printHTML, esc } from '@/lib/print';
 import { Shell, Skeleton, useTab } from '@/components/Shell';
 import { appReady } from '@/lib/ready';
+import { APP_VERSION, DEV } from '@/lib/info';
 import { Ic } from '@/components/Icon';
 import { dialog } from '@/lib/dialog';
 const ym = ymBD(), today = dayBD(), CLS = [6, 7, 8, 9, 10], DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -19,6 +20,7 @@ const S0 = { name: '', phone: '', parentPhone: '', classNo: 6, batchId: '', admi
 const RF0 = () => ({ title: '', subject: '', type: 'cq', cqMax: '', mcqMax: '', date: `${ym}-${today}` }); // blank "new result" form
 const ADMIN_TABS = ['overview', 'students', 'publish', 'attendance', 'routine', 'cash flow', 'notify', 'batches', 'logs'];
 // a signature is a NAME: no e-mail domain, no digits
+const fmtD = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? `${d.slice(8)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : ''; // 2026-12-05 -> 05/12/2026
 const cleanSign = t => String(t || '').split('@')[0].replace(/[0-9\u09E6-\u09EF]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
 const dayLabel = x => new Date(x + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
 const ymOf = ts => new Date(ts + 6 * 36e5).toISOString().slice(0, 7); // timestamp -> 'YYYY-MM' (Bangladesh time)
@@ -37,7 +39,7 @@ export default function Admin() {
   const [nt, setNt] = useState({ sid: '', text: '' }), [rt, setRt] = useState(''), [att, setAtt] = useState({}), [logs, setLogs] = useState([]);
   const [fm, setFm] = useState(ym), [fin, setFin] = useState({ sheetCost: 0, teacherCost: 0, electricity: 0, other: 0 }), [fx, setFx] = useState({ rec: 0, adm: 0, tui: 0, n: 0, n1: 0, n2: 0, still: 0, pays: [] }), [fxLoad, setFxLoad] = useState(false), [fxErr, setFxErr] = useState(''), [names, setNames] = useState({}), [fpm, setFpm] = useState(null), [openM, setOpenM] = useState({}), [oldM, setOldM] = useState({});
   // results: drafts list, the open draft (dr), save state (sv), details form (rf), batch filter, credentials dialog (cr), closed-class dates (cl)
-  const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), [tk, setTk] = useState([]), saveT = useRef();
+  const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), [tk, setTk] = useState([]), [idq, setIdq] = useState(''), [up, setUp] = useState(false), [pg, setPg] = useState(0), [lpg, setLpg] = useState(0), saveT = useRef();
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 6000); }; // type: 'ok' | 'err'
   const audit = (a, d = '') => addDoc(collection(db, 'auditLogs'), { by: auth.currentUser.email, a, d, at: Date.now() });
   const S = collection(db, 'students'), count = async q => (await getCountFromServer(q)).data().count;
@@ -45,7 +47,8 @@ export default function Admin() {
   const loadS = async () => { if (bid) setS((await list(query(S, where('batchId', '==', bid)))).sort((a, b) => a.sid.localeCompare(b.sid))); };
   useEffect(() => onAuthStateChanged(auth, async u => { if (!u) return r.push('/login'); if (!(await getDoc(doc(db, 'admins', u.uid))).exists()) return r.push('/student'); setOk(true); loadB().finally(appReady); }), []);
   useEffect(() => { if (!bid) return; loadS(); setAtt({}); getDoc(doc(db, 'routines', bid)).then(d => setRt((d.data()?.items || []).map(i => `${i.day}|${i.time}|${i.subject}`).join('\n'))); }, [bid]);
-  useEffect(() => { if (tab === 'logs') list(query(collection(db, 'auditLogs'), orderBy('at', 'desc'), limit(50))).then(setLogs); }, [tab]);
+  useEffect(() => { if (tab === 'logs') list(query(collection(db, 'auditLogs'), orderBy('at', 'desc'), limit(200))).then(l => { setLogs(l); setLpg(0); }); }, [tab]);
+  useEffect(() => setPg(0), [tab, bid, hit]); // back to page 1 when the list changes
   useEffect(() => { if (tab === 'batches' && batches.length) (async () => { const o = {}; await Promise.all(batches.map(async b => { const [a, at] = await Promise.all([getAggregateFromServer(query(S, where('batchId', '==', b.id)), { r: average('progress') }), getDoc(doc(db, 'attendanceDays', `${b.id}_${ym}`))]); let pr = 0, t = 0; Object.values(at.data()?.days || {}).forEach(x => { pr += x.present; t += x.total; }); o[b.id] = { res: a.data().r, att: t ? Math.round(pr / t * 100) : null }; })); setPerf(o); })(); }, [tab, batches]);
   // load the class roster + results whenever the Result view is opened / class changes
   useEffect(() => { if (tab !== 'publish' || kind !== 'result') return; (async () => { const c = +tg.classNo, st = await list(query(S, where('classNo', '==', c), where('active', '==', true))); setPubS(st.sort((a, b) => (a.batchId + a.sid).localeCompare(b.batchId + b.sid))); loadResults(); })(); }, [tab, kind, tg.classNo]);
@@ -81,7 +84,7 @@ export default function Admin() {
   const recalc = async uid => { const sc = (await list(query(collection(db, 'scores'), where('studentUid', '==', uid)))).sort((a, b) => a.createdAt - b.createdAt).map(x => Math.round(x.marks / x.total * 100)), sm = sc.reduce((a, c) => a + c, 0); await updateDoc(doc(db, 'students', uid), { progSum: sm, progCount: sc.length, progress: sc.length ? Math.round(sm / sc.length) : null, lastPct: sc.at(-1) ?? null, prevPct: sc.at(-2) ?? null }); };
   const tf = () => ({ aud: tg.scope === 'all' ? 'all' : tg.scope === 'class' ? +tg.classNo : (tg.batchId || batches[0]?.id) }); // audience: 'all' | class number | batch id
   const slip = (s, pw) => printHTML(`<h1>${esc(process.env.NEXT_PUBLIC_ORG_NAME || 'Admission Slip')}</h1><p class="m">Admission slip · ${new Date().toLocaleDateString()}</p><h2>Student</h2><table>${[['Name', s.name], ['Student phone', s.phone], ['Parent phone', s.parentPhone], ['Class', s.classNo], ['Batch', `${bn(s.batchId)} (${batches.find(b => b.id === s.batchId)?.start || ''}–${batches.find(b => b.id === s.batchId)?.end || ''})`], ['Admission fee', s.admissionFee + ' BDT'], ['Discount', (s.discount || 0) + ' BDT'], ['Admission paid', Math.max(0, N(s.admissionFee) - N(s.discount)) + ' BDT'], ['Monthly fee', s.fee + ' BDT'], ['First month fee', s.firstPaid ? 'Paid' : 'Due (' + s.fee + ' BDT)'], ['Special note', s.note], ['Discount note', s.discountNote]].map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>
-    <div class="box"><b>Login</b><br>Student ID: <span class="pw">${esc(s.sid)}</span><br>Password: <span class="pw">${esc(pw)}</span><br>Website: ${esc(location.origin)}<br>App: ${esc(process.env.NEXT_PUBLIC_APP_LINK || location.origin)} <span class="m">(open in phone browser → Add to Home screen)</span></div><p class="m">Please change your password after first login.</p>`, 'Admission slip ' + s.sid);
+    <div class="box"><b>Login</b><br>Student ID: <span class="pw">${esc(s.sid)}</span><br>Password: <span class="pw">${esc(pw)}</span><br>Website: ${esc(location.origin)}<br>App: ${esc(process.env.NEXT_PUBLIC_APP_LINK || location.origin)} <span class="m">(open in phone browser → Add to Home screen)</span></div><p class="m">Please change your password after first login.</p>`, 'Admission slip ' + s.sid, { slip: true }); // half-A4 slip
   const saveBatch = safe(async () => {
     const { id, ...d } = bf; if (!d.name.trim()) throw new Error('Batch name required');
     Object.assign(d, { classNo: +d.classNo, capacity: N(d.capacity), admissionFee: N(d.admissionFee), monthlyFee: N(d.monthlyFee) }); let i = id;
@@ -99,7 +102,7 @@ export default function Admin() {
   const openDet = safe(async s0 => { const s = { id: s0.id, ...(await getDoc(doc(db, 'students', s0.id))).data() }; setTk([]); const [pay, at, sc] = await Promise.all(['payments', 'attendance', 'scores'].map(c => list(query(collection(db, c), where('studentUid', '==', s.id))))); setDet({ s, pay: pay.sort((a, b) => b.createdAt - a.createdAt), at: at.sort((a, b) => b.month.localeCompare(a.month)), sc: sc.sort((a, b) => b.createdAt - a.createdAt) }); });
   const printDet = () => { const { s, pay, at, sc } = det, row = a => `<tr>${a.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`; printHTML(`<h1>${esc(s.name)}</h1><p class="m">ID ${esc(s.sid)} · Class ${s.classNo} · ${esc(bn(s.batchId))}</p><h2>Information</h2><table>${[['Student phone', s.phone], ['Parent phone', s.parentPhone], ['Admission fee', s.admissionFee], ['Monthly fee', s.fee], ['Current due', s.due], ['Special note', s.note], ['Discount note', s.discountNote]].map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>
     <h2>Payments</h2><table>${pay.map(x => row([new Date(x.createdAt).toLocaleDateString(), (x.type || 'monthly') + (x.forMonth ? ' · ' + monthLabel(x.forMonth) : ''), x.amount + ' BDT', x.signedBy ? 'signed: ' + cleanSign(x.signedBy) : ''])).join('') || row(['None'])}</table><h2>Attendance</h2><table>${at.map(a => { const d = Object.values(a.days || {}); return row([a.month, `${d.filter(Boolean).length}/${d.length} days`]); }).join('') || row(['None'])}</table>
-    <h2>Exam results</h2><table>${sc.map(x => row([x.month, x.title, `${x.marks}/${x.total}`, Math.round(x.marks / x.total * 100) + '%'])).join('') || row(['None'])}</table>`, 'Student ' + s.sid); };
+    <h2>Exam results</h2><table>${sc.map(x => row([fmtD(x.date) || x.month, x.title, `${x.marks}/${x.total}`, Math.round(x.marks / x.total * 100) + '%'])).join('') || row(['None'])}</table>`, 'Student ' + s.sid); };
   // ---------- small helpers ----------
   // Tuition: admin ticks the months being paid, signs, saves -> payments logged, due reduced, student notified instantly
   const savePayment = safe(async () => {
@@ -131,8 +134,39 @@ export default function Admin() {
   const saveForm = safe(async () => {
     const f = rf; if (!f.title.trim() || !f.subject.trim()) throw new Error('Title and subject are required');
     if ((hasCq(f) && N(f.cqMax) <= 0) || (hasMcq(f) && N(f.mcqMax) <= 0)) throw new Error('Enter the full marks');
-    const nd = dr ? { ...dr, ...f } : { ...f, id: doc(collection(db, 'resultDrafts')).id, classNo: +tg.classNo, marks: {} };
+    const nd = dr ? { ...dr, ...f } : { ...f, id: doc(collection(db, 'resultDrafts')).id, classNo: +tg.classNo, marks: {}, rows: [] };
     nd.updatedAt = Date.now(); await setDoc(doc(db, 'resultDrafts', nd.id), nd); setDr(nd); setRf(null); setSv('saved');
+  });
+  // ----- rows are added by typing a student ID (name + batch then appear automatically) -----
+  const rowsOf = d => d.rows || Object.keys(d.marks || {});
+  const addRow = v => {
+    const t = v.replace(/\D/g, '').slice(0, 6); setIdq(t); if (t.length < 6) return;
+    const st = pubS.find(x => x.sid === t); if (!st) return;
+    if (rowsOf(dr).includes(st.id)) { flash(`${st.name} is already in the list`, 'err'); setIdq(''); return; }
+    const nd = { ...dr, rows: [st.id, ...rowsOf(dr)], marks: { ...dr.marks, [st.id]: {} } }; setDr(nd); persist(nd); setIdq('');
+    setTimeout(() => document.getElementById(`mk-${st.id}-${hasCq(nd) ? 'cq' : 'mcq'}`)?.focus(), 80); // jump to the first mark box
+  };
+  const removeRow = uid => { const { [uid]: _gone, ...rest } = dr.marks; const nd = { ...dr, rows: rowsOf(dr).filter(x => x !== uid), marks: rest }; setDr(nd); persist(nd); };
+  const checkForm = f => { if (!f.title.trim() || !f.subject.trim()) throw new Error('Title and subject are required'); if ((hasCq(f) && N(f.cqMax) <= 0) || (hasMcq(f) && N(f.mcqMax) <= 0)) throw new Error('Enter the full marks'); };
+  const openUpload = () => { try { if (!dr) checkForm(rf); setUp(true); } catch (e) { flash(e.message, 'err'); } };
+  const templateCsv = () => { const d = dr || rf, head = d.type === 'both' ? 'Student ID,CQ marks,MCQ marks' : d.type === 'mcq' ? 'Student ID,MCQ marks' : 'Student ID,CQ marks', a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`${head}\n123456,${d.type === 'both' ? '35,12' : '35'}\n`], { type: 'text/csv' })); a.download = 'marks-template.csv'; a.click(); };
+  // Upload sheet: column 1 = student ID, column 2 = CQ marks (MCQ marks for MCQ-only), column 3 = MCQ marks (only for CQ + MCQ).
+  // The spreadsheet reader is loaded only now, so it never slows down the rest of the site.
+  const doUpload = safe(async file => {
+    const f = dr || rf; if (!dr) checkForm(rf);
+    const XLSX = await import('xlsx'), wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+    const bySid = Object.fromEntries(pubS.map(x => [x.sid, x])), nd = dr ? { ...dr, marks: { ...dr.marks }, rows: [...rowsOf(dr)] } : { ...rf, id: doc(collection(db, 'resultDrafts')).id, classNo: +tg.classNo, marks: {}, rows: [] };
+    const ok = [], bad = [];
+    data.forEach((r, i) => {
+      const sid = String(r[0] ?? '').trim().replace(/\.0+$/, ''); if (!sid || (i === 0 && !/^\d+$/.test(sid))) return; // blank line or header row
+      const st = bySid[sid]; if (!st) return bad.push(`${sid}: no such student in Class ${tg.classNo}`);
+      const a = String(r[1] ?? '').trim(), b = String(r[2] ?? '').trim(), v = f.type === 'mcq' ? { mcq: a } : f.type === 'cq' ? { cq: a } : { cq: a, mcq: b };
+      if (Object.values(v).some(x => x !== '' && isNaN(+x))) return bad.push(`${sid}: marks must be numbers`);
+      if (!nd.rows.includes(st.id)) nd.rows.push(st.id); nd.marks[st.id] = v; ok.push(sid);
+    });
+    if (!ok.length) { await dialog.alert({ title: 'Nothing imported', message: bad.slice(0, 8).join('\n') || 'No student IDs were found in the first column.' }); return; }
+    nd.updatedAt = Date.now(); await setDoc(doc(db, 'resultDrafts', nd.id), nd); setDr(nd); setRf(null); setUp(false); setSv('saved');
+    if (bad.length) await dialog.alert({ title: `${ok.length} imported, ${bad.length} skipped`, message: bad.slice(0, 8).join('\n') + (bad.length > 8 ? `\n…and ${bad.length - 8} more` : '') }); else flash(`${ok.length} students imported — check the marks, then publish`);
   });
   const backToList = () => { clearTimeout(saveT.current); if (dr) setDoc(doc(db, 'resultDrafts', dr.id), { ...dr, updatedAt: Date.now() }).catch(() => { }); setDr(null); setBfil(''); loadResults(); };
   const delDraft = safe(async d => { if (!await dialog.confirm({ title: 'Delete draft?', message: `"${d.title}" and the marks entered so far will be removed.`, ok: 'Delete', danger: true })) return; await deleteDoc(doc(db, 'resultDrafts', d.id)); setDrafts(x => x.filter(y => y.id !== d.id)); });
@@ -163,7 +197,7 @@ export default function Admin() {
   const editResult = safe(async e => {
     const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))), type = e.type || 'cq', marks = {};
     sc.forEach(x => { marks[x.studentUid] = type === 'mcq' ? { mcq: x.mcq ?? x.marks } : type === 'both' ? { cq: x.cq ?? '', mcq: x.mcq ?? '' } : { cq: x.cq ?? x.marks }; });
-    const nd = { id: doc(collection(db, 'resultDrafts')).id, examId: e.id, examCreatedAt: e.createdAt, classNo: e.classNo, title: e.title, subject: e.subject || '', type, cqMax: e.cqMax ?? e.total, mcqMax: e.mcqMax ?? '', date: e.date || `${e.month}-01`, marks, updatedAt: Date.now() };
+    const nd = { id: doc(collection(db, 'resultDrafts')).id, examId: e.id, examCreatedAt: e.createdAt, classNo: e.classNo, title: e.title, subject: e.subject || '', type, cqMax: e.cqMax ?? e.total, mcqMax: e.mcqMax ?? '', date: e.date || `${e.month}-01`, marks, rows: Object.keys(marks), updatedAt: Date.now() };
     await setDoc(doc(db, 'resultDrafts', nd.id), nd); setDr(nd); setSv('saved');
   });
   const unpublish = safe(async e => { if (!await dialog.confirm({ title: 'Unpublish result?', message: `"${e.title}" will disappear from every student's Results tab.`, ok: 'Unpublish', danger: true })) return; const sc = await list(query(collection(db, 'scores'), where('examId', '==', e.id))); await chunked([...sc.map(x => b => b.delete(doc(db, 'scores', x.id))), b => b.delete(doc(db, 'exams', e.id))]); await Promise.all(pubS.map(st => recalc(st.id))); audit('delete result', e.title); flash('Result removed'); loadResults(); });
@@ -184,7 +218,14 @@ export default function Admin() {
   const exportPays = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = fx.pays.map(x => { const st = names[x.studentUid] || {}; return [new Date(x.createdAt).toLocaleDateString('en-GB'), x.sid || st.sid || '', x.name || st.name || '', x.type || 'monthly', x.forMonth || '', x.amount, cleanSign(x.signedBy)].map(q).join(','); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + ['date,id,name,type,for month,amount,signed by', ...rows].join('\n')], { type: 'text/csv' })); a.download = `collections-${fm}.csv`; a.click(); };
   const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
   const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
-  const search = safe(async e => { e.preventDefault(); if (!q.trim()) return setHit(null); const s = await list(query(S, where('sid', '==', q.trim()), limit(1))); setHit(s); if (!s.length) flash('No student with that ID', 'err'); });
+  // search by ID, mobile number (student or parent) or name (starts with)
+  const search = safe(async e => {
+    e.preventDefault(); const t = q.trim(); if (!t) return setHit(null);
+    const L = c => list(query(S, ...c, limit(30))), cap = t[0].toUpperCase() + t.slice(1);
+    const jobs = /^\d+$/.test(t) ? [L([where('sid', '==', t)]), L([where('phone', '==', t)]), L([where('parentPhone', '==', t)])] : [...new Set([t, cap, t.toLowerCase()])].map(v => L([where('name', '>=', v), where('name', '<=', v + '\uf8ff')]));
+    const r = (await Promise.all(jobs)).flat(), seen = new Set(), out = r.filter(x => !seen.has(x.id) && seen.add(x.id));
+    setHit(out); if (!out.length) flash('No student found', 'err');
+  });
   const sorted = c => batches.filter(b => b.classNo === c).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
   const Cards = ({ full }) => <>{CLS.map(c => sorted(c).length > 0 && <div key={c}><div className="mut" style={{ margin: '14px 0 6px' }}>Class {c}</div><div className="crow">{sorted(c).map(b => { const n = cnt.per[b.id] ?? 0, isFull = b.capacity && n >= b.capacity, pf = perf[b.id] || {}; return <div key={b.id} className={'bc' + (b.id === bid ? ' sel' : '')} style={{ background: CC[c], color: ink(CC[c]) }} onClick={() => setBid(b.id)}>
     <b>{b.name}</b>{isFull && <span className="chip fullc">Full</span>}<div>{b.start}–{b.end}</div><div>{n}/{b.capacity || '∞'} students</div>
@@ -197,21 +238,22 @@ export default function Admin() {
     <td><span className="chip">{x.items.map(i => i.type === 'admission' ? 'admission' : (i.forMonth ? monthLabel(i.forMonth) : 'monthly')).join(' + ')}</span></td><td><b>{x.items.map(i => i.amount).join(' + ')}</b>{x.items.length > 1 && <span className="mut"> = {tot}</span>}</td></tr>; })}</tbody></table></div> : <p className="mut">No collections.</p>}{g.length > 50 && <p className="mut">Showing the latest 50 of {g.length} — download the CSV for all.</p>}</>; };
   const prevMonths = []; for (let m = addM(fm, -1); fpm && m >= fpm && prevMonths.length < 24; m = addM(m, -1)) prevMonths.push(m);
   const toggleMonth = async m => { const open = !openM[m]; setOpenM(o => ({ ...o, [m]: open })); if (open && !oldM[m]) { try { const P = await list(query(collection(db, 'payments'), where('month', '==', m))); P.sort((a, b) => b.createdAt - a.createdAt); setOldM(o => ({ ...o, [m]: { pays: P, total: P.reduce((a, x) => a + N(x.amount), 0) } })); resolveNames(P); } catch (e) { flash(e.message, 'err'); } } };
-  const cost = N(fin.sheetCost) + N(fin.teacherCost) + N(fin.electricity) + N(fin.other), list_ = hit || students;
-  const StudentRows = <div className="card tw"><table><tbody>{list_.map(s => <tr key={s.id} style={{ opacity: s.active ? 1 : .5 }}><td>{s.sid}</td><td><a style={{ cursor: 'pointer', color: 'var(--pri)', fontWeight: 500 }} onClick={() => openDet(s)}>{s.name}</a></td><td className="mut">{bn(s.batchId)}</td><td><div className="row">
+  const cost = N(fin.sheetCost) + N(fin.teacherCost) + N(fin.electricity) + N(fin.other), list_ = hit || students, pages = Math.max(1, Math.ceil(list_.length / 10)), view = list_.slice(pg * 10, pg * 10 + 10), pubMap = Object.fromEntries(pubS.map(st => [st.id, st]));
+  const pager = (n, per, p, set) => n > per && <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}><button className="ghost" disabled={p === 0} onClick={() => set(p - 1)}><Ic n="chevron_left" /> Prev</button><span className="mut">Page {p + 1} / {Math.ceil(n / per)} · {n} total</span><button className="ghost" disabled={(p + 1) * per >= n} onClick={() => set(p + 1)}>Next <Ic n="chevron_right" /></button></div>;
+  const StudentRows = <div className="card"><div className="tw"><table><tbody>{view.map(s => <tr key={s.id} style={{ opacity: s.active ? 1 : .5 }}><td>{s.sid}</td><td><a style={{ cursor: 'pointer', color: 'var(--pri)', fontWeight: 500 }} onClick={() => openDet(s)}>{s.name}</a></td><td className="mut">{bn(s.batchId)}</td><td><div className="row">
     <button className="ghost" onClick={() => { setSf({ ...S0, ...s }); setEditId(s.id); }}><Ic n="edit" /><span className="lbl">Edit</span></button>
     <button className="ghost" onClick={safe(async () => { await api('PATCH', { uid: s.id, action: 'active', active: !s.active }); audit('toggle active', s.sid); loadB(); loadS(); setHit(null); })}><Ic n="block" /><span className="lbl">{s.active ? 'Deactivate' : 'Activate'}</span></button>
     <button className="ghost" onClick={safe(async () => { if (await dialog.confirm({ title: 'Reset password?', message: `A new password will be generated for ${s.name}.`, ok: 'Reset' })) { const j = await api('PATCH', { uid: s.id, action: 'reset' }); audit('reset password', s.sid); setCr({ s, pw: j.password, reset: true }); } })}><Ic n="lock_reset" /><span className="lbl">Reset password</span></button>
-    <button className="danger" onClick={safe(async () => { if (await dialog.confirm({ title: 'Delete student?', message: `${s.name} and all their data will be permanently removed.`, ok: 'Delete', danger: true })) { await api('DELETE', { uid: s.id }); audit('delete student', `${s.sid} ${s.name}`); setHit(null); loadB(); loadS(); } })}><Ic n="delete" /><span className="lbl">Delete</span></button></div></td></tr>)}</tbody></table></div>;
+    <button className="danger" onClick={safe(async () => { if (await dialog.confirm({ title: 'Delete student?', message: `${s.name} and all their data will be permanently removed.`, ok: 'Delete', danger: true })) { await api('DELETE', { uid: s.id }); audit('delete student', `${s.sid} ${s.name}`); setHit(null); loadB(); loadS(); } })}><Ic n="delete" /><span className="lbl">Delete</span></button></div></td></tr>)}</tbody></table></div>{!list_.length && <p className="mut">No student found.</p>}{pager(list_.length, 10, pg, setPg)}</div>;
   return <Shell title="Admin" tabs={ADMIN_TABS} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {['overview', 'students', 'attendance', 'routine'].includes(tab) && <div style={{ margin: '12px 0 0' }}>{Pick}</div>}
     {tab === 'overview' && <><div className="card" style={{ marginTop: 12 }}><span className="mut">Active students</span><div className="big">{cnt.active}</div></div><Cards />
       {/* search any student by 6-digit ID */}
-      <form className="row" style={{ margin: '12px 0' }} onSubmit={search}><input placeholder="Search student by ID" value={q} onChange={e => setQ(e.target.value)} inputMode="numeric" style={{ flex: 1, minWidth: 160 }} /><button><Ic n="search" /> Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form>
-      {hit?.length ? StudentRows : <div className="card tw"><table><thead><tr><th>ID</th><th>Name</th><th>Due</th><th>Progress</th><th></th><th></th></tr></thead><tbody>{students.map(s => <tr key={s.id}><td>{s.sid}</td><td>{s.name}</td><td>{s.due || 0}</td><td style={{ width: 150 }}><div className="bar"><i style={{ width: (s.progress || 0) + '%' }} /></div><span className="mut">{s.progress ?? '—'}%</span></td><td className="risk">{risk(s) ? <><Ic n="warning" s={18} /> At risk</> : ''}</td>
-        <td><button className="ghost" onClick={() => openDet(s)}><Ic n="payments" /> Collect</button></td></tr>)}</tbody></table></div>}</>}
+      <form className="row" style={{ margin: '12px 0' }} onSubmit={search}><input placeholder="Search by ID, name or mobile" value={q} onChange={e => setQ(e.target.value)} inputMode="numeric" style={{ flex: 1, minWidth: 160 }} /><button><Ic n="search" /> Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form>
+      {hit ? StudentRows : <><div className="card tw"><table><thead><tr><th>ID</th><th>Name</th><th>Due</th><th>Progress</th><th></th><th></th></tr></thead><tbody>{students.slice(pg * 10, pg * 10 + 10).map(s => <tr key={s.id}><td>{s.sid}</td><td>{s.name}</td><td>{s.due || 0}</td><td style={{ width: 150 }}><div className="bar"><i style={{ width: (s.progress || 0) + '%' }} /></div><span className="mut">{s.progress ?? '—'}%</span></td><td className="risk">{risk(s) ? <><Ic n="warning" s={18} /> At risk</> : ''}</td>
+        <td><button className="ghost" onClick={() => openDet(s)}><Ic n="payments" /> Collect</button></td></tr>)}</tbody></table></div>{pager(students.length, 10, pg, setPg)}</>}</>}
     {tab === 'students' && <><div className="row" style={{ margin: '12px 0' }}><button onClick={() => { const b = batches.find(x => x.id === bid); setEditId(null); setSf({ ...S0, classNo: b?.classNo || 6 }); }}><Ic n="person_add" /> New student</button><button className="ghost" onClick={exportCSV}><Ic n="download" /> Export CSV</button>
-      <form className="row" onSubmit={search}><input placeholder="Search by ID" value={q} onChange={e => setQ(e.target.value)} style={{ width: 140 }} /><button className="ghost"><Ic n="search" /> Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form></div>{StudentRows}</>}
+      <form className="row" onSubmit={search}><input placeholder="Search by ID, name or mobile" value={q} onChange={e => setQ(e.target.value)} style={{ width: 240 }} /><button className="ghost"><Ic n="search" /> Search</button>{hit && <button type="button" className="ghost" onClick={() => { setHit(null); setQ(''); }}>Clear</button>}</form></div>{StudentRows}</>}
     {tab === 'publish' && <>
       <div className="row" style={{ margin: '12px 0' }}>
         <select value={kind} disabled={!!dr} onChange={e => { const v = e.target.value; setKind(v); setTg(t => ({ ...t, scope: v === 'result' || (v === 'sheet' && t.scope === 'all') ? 'class' : t.scope })); }}><option value="result">Result</option><option value="sheet">Lecture sheet</option><option value="notice">Notice</option></select>
@@ -226,23 +268,26 @@ export default function Admin() {
           {rf.type !== 'mcq' && <input type="number" inputMode="decimal" placeholder="CQ full marks" value={rf.cqMax} onChange={e => setRf({ ...rf, cqMax: e.target.value })} />}
           {rf.type !== 'cq' && <input type="number" inputMode="decimal" placeholder="MCQ full marks" value={rf.mcqMax} onChange={e => setRf({ ...rf, mcqMax: e.target.value })} />}
           <label className="mut">Exam date<input type="date" value={rf.date} onChange={e => setRf({ ...rf, date: e.target.value })} /></label></div>
-          <div className="row" style={{ marginTop: 8 }}><button disabled={busy} onClick={saveForm}>{dr ? 'Save details' : 'Start entering marks'}</button><button className="ghost" onClick={() => setRf(null)}>Cancel</button></div></div>}
+          <div className="row" style={{ marginTop: 8 }}><button disabled={busy} onClick={saveForm}>{dr ? 'Save details' : 'Start entering marks'}</button>{!dr && <button className="ghost" onClick={openUpload}><Ic n="upload_file" /> Upload sheet</button>}<button className="ghost" onClick={() => setRf(null)}>Cancel</button></div></div>}
         {/* step 0: drafts + published list */}
         {!dr && !rf && <>
           <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Results · Class {tg.classNo}</h3><button onClick={() => setRf(RF0())}><Ic n="add" /> New result</button></div></div>
           {drafts.length > 0 && <div className="card"><h3>Drafts <span className="mut">(auto-saved, not visible to students)</span></h3>{drafts.map(d => <div key={d.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0' }}><span>{d.title} <span className="mut">· {d.subject} · {Object.keys(d.marks || {}).length} entered{d.examId ? ' · editing published' : ''}</span></span><span className="row"><button onClick={() => { setDr(d); setSv('saved'); }}>Resume</button><button className="danger" onClick={() => delDraft(d)}>Delete</button></span></div>)}</div>}
           <div className="card"><h3>Published</h3>{exams.map(e => <div key={e.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0' }}><span>{e.title} <span className="mut">· {e.subject || ''} {e.date || e.month} · /{e.total}</span></span><span className="row"><button className="ghost" onClick={() => editResult(e)}>Edit</button><button className="danger" onClick={() => unpublish(e)}>Unpublish</button></span></div>)}{!exams.length && <p className="mut">None yet.</p>}</div></>}
-        {/* step 2: mark entry (autosaved) */}
+        {/* step 2: type a student ID -> name + batch appear -> enter marks (autosaved) */}
         {dr && !rf && <div className="card">
-          <div className="row" style={{ justifyContent: 'space-between' }}><div><b>{dr.title}</b><div className="mut">{dr.subject} · {dr.date} · {dr.type === 'both' ? 'CQ + MCQ' : dr.type.toUpperCase()} · full marks {maxTotal(dr)}</div></div><span className={'chip sv ' + sv}>{sv === 'saving' ? 'Saving…' : sv === 'error' ? '⚠ Save failed' : '✓ Saved'}</span></div>
-          <div className="row" style={{ margin: '10px 0' }}><select value={bfil} onChange={e => setBfil(e.target.value)}><option value="">All batches</option>{batches.filter(b => b.classNo === +tg.classNo).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+          <div className="row" style={{ justifyContent: 'space-between' }}><div><b>{dr.title}</b><div className="mut">{dr.subject} · {fmtD(dr.date)} · {dr.type === 'both' ? 'CQ + MCQ' : dr.type.toUpperCase()} · full marks {maxTotal(dr)}</div></div><span className={'chip sv ' + sv}>{sv === 'saving' ? 'Saving…' : sv === 'error' ? '⚠ Save failed' : '✓ Saved'}</span></div>
+          <div className="row" style={{ margin: '10px 0' }}><input placeholder="Type student ID" inputMode="numeric" maxLength={6} value={idq} onChange={e => addRow(e.target.value)} autoFocus style={{ width: 170 }} />
+            <button className="ghost" onClick={() => setUp(true)}><Ic n="upload_file" /> Upload sheet</button>
             <button className="ghost" onClick={() => setRf({ title: dr.title, subject: dr.subject, type: dr.type, cqMax: dr.cqMax, mcqMax: dr.mcqMax, date: dr.date })}>Edit details</button><button className="ghost" onClick={backToList}><Ic n="arrow_back" /> Back</button></div>
-          <div className="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Batch</th>{hasCq(dr) && <th>CQ /{dr.cqMax}</th>}{hasMcq(dr) && <th>MCQ /{dr.mcqMax}</th>}<th>Total</th></tr></thead>
-            <tbody>{pubS.filter(st => !bfil || st.batchId === bfil).map(st => { const m = dr.marks[st.id] || {}; return <tr key={st.id}><td>{st.sid}</td><td>{st.name}</td><td className="mut">{bn(st.batchId)}</td>
-              {hasCq(dr) && <td><input className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.cq ?? ''} style={{ borderColor: N(m.cq) > N(dr.cqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(st.id, 'cq', e.target.value)} /></td>}
-              {hasMcq(dr) && <td><input className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.mcq ?? ''} style={{ borderColor: N(m.mcq) > N(dr.mcqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(st.id, 'mcq', e.target.value)} /></td>}
-              <td>{isPresent(dr, m) ? rowTotal(dr, m) : '—'}</td></tr>; })}</tbody></table></div>
-          <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}><span className="mut">{pubS.filter(st => isPresent(dr, dr.marks[st.id])).length}/{pubS.length} entered · blank = absent</span><button disabled={busy} onClick={publishResult}>Publish result</button></div></div>}
+          {idq.length === 6 && !pubS.some(st => st.sid === idq) && <p className="risk" style={{ margin: '0 0 8px' }}>No student with ID {idq} in Class {tg.classNo}</p>}
+          {rowsOf(dr).length > 0 && <div className="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Batch</th>{hasCq(dr) && <th>CQ /{dr.cqMax}</th>}{hasMcq(dr) && <th>MCQ /{dr.mcqMax}</th>}<th>Total</th><th></th></tr></thead>
+            <tbody>{rowsOf(dr).map(uid => { const st = pubMap[uid], m = dr.marks[uid] || {}; if (!st) return null; return <tr key={uid}><td>{st.sid}</td><td>{st.name}</td><td className="mut">{bn(st.batchId)}</td>
+              {hasCq(dr) && <td><input id={`mk-${uid}-cq`} className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.cq ?? ''} style={{ borderColor: N(m.cq) > N(dr.cqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(uid, 'cq', e.target.value)} /></td>}
+              {hasMcq(dr) && <td><input id={`mk-${uid}-mcq`} className="mk" type="number" inputMode="decimal" min="0" step="any" value={m.mcq ?? ''} style={{ borderColor: N(m.mcq) > N(dr.mcqMax) ? 'var(--bad)' : undefined }} onChange={e => setMark(uid, 'mcq', e.target.value)} /></td>}
+              <td>{isPresent(dr, m) ? rowTotal(dr, m) : '—'}</td><td><button className="icon" aria-label="Remove" onClick={() => removeRow(uid)}><Ic n="close" /></button></td></tr>; })}</tbody></table></div>}
+          {!rowsOf(dr).length && <p className="mut">Type a student ID above — the name and batch appear automatically, then enter the marks. Or upload a sheet.</p>}
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}><span className="mut">{rowsOf(dr).filter(uid => isPresent(dr, dr.marks[uid])).length}/{rowsOf(dr).length} entered · students not listed are treated as absent</span><button disabled={busy} onClick={publishResult}>Publish result</button></div></div>}
       </> : <div className="card">
         <input placeholder="Title" value={p.title} onChange={e => setP({ ...p, title: e.target.value })} style={{ width: '100%' }} />
         {kind === 'sheet' && <input placeholder="Link (Google Drive share links download automatically)" value={p.url} onChange={e => setP({ ...p, url: e.target.value })} style={{ width: '100%' }} />}
@@ -276,7 +321,8 @@ export default function Admin() {
         {openM[m] && (oldM[m] ? payTable(oldM[m].pays) : <p className="mut">Loading…</p>)}</div>)}</div>}</>}
     {tab === 'notify' && <div className="card" style={{ maxWidth: 520 }}><h3>Message one student</h3><input placeholder="Student ID (6 digits)" value={nt.sid} onChange={e => setNt({ ...nt, sid: e.target.value })} /><input placeholder="Title (optional)" style={{ width: '100%' }} value={nt.title || ''} onChange={e => setNt({ ...nt, title: e.target.value })} /><input placeholder="Message" style={{ width: '100%' }} value={nt.text} onChange={e => setNt({ ...nt, text: e.target.value })} /><button disabled={busy || nt.sid.length !== 6 || !nt.text} onClick={sendNote}>Send</button></div>}
     {tab === 'batches' && <><div style={{ margin: '12px 0' }}><button onClick={() => setBf(B0)}><Ic n="add" /> New batch</button></div><Cards full /></>}
-    {tab === 'logs' && <div className="card tw"><h3>Activity log</h3><table><tbody>{logs.map(l => <tr key={l.id}><td className="mut">{new Date(l.at).toLocaleString()}</td><td>{l.by}</td><td>{l.a}</td><td className="mut">{l.d}</td></tr>)}</tbody></table></div>}
+    {tab === 'logs' && <><div className="card"><h3>Activity log</h3><div className="tw"><table><tbody>{logs.slice(lpg * 20, lpg * 20 + 20).map(l => <tr key={l.id}><td className="mut">{new Date(l.at).toLocaleString()}</td><td>{l.by}</td><td>{l.a}</td><td className="mut">{l.d}</td></tr>)}</tbody></table></div>{pager(logs.length, 20, lpg, setLpg)}</div>
+      <div className="card" style={{ textAlign: 'center' }}><div className="mut">Student Management System · Version {APP_VERSION}</div><div>Developed by <b>{DEV.name}</b></div><div className="mut">Email: <a href={`mailto:${DEV.email}`}>{DEV.email}</a> · WhatsApp: <a href={`https://wa.me/${DEV.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">{DEV.whatsapp}</a></div></div></>}
     {bf && <Modal onClose={() => setBf(null)}><h3>{bf.id ? 'Edit batch' : 'New batch'}</h3><div className="f2">{I(bf, setBf, 'name', 'Batch name (e.g. Eagle)')}<select value={bf.classNo} onChange={e => setBf({ ...bf, classNo: e.target.value })}>{CLS.map(c => <option key={c} value={c}>Class {c}</option>)}</select>
       <label className="mut">Start<input type="time" value={bf.start} onChange={e => setBf({ ...bf, start: e.target.value })} /></label><label className="mut">End<input type="time" value={bf.end} onChange={e => setBf({ ...bf, end: e.target.value })} /></label>
       {I(bf, setBf, 'capacity', 'Seat capacity', { type: 'number' })}{I(bf, setBf, 'admissionFee', 'Admission fee', { type: 'number' })}{I(bf, setBf, 'monthlyFee', 'Monthly fee', { type: 'number' })}
@@ -292,6 +338,12 @@ export default function Admin() {
         <div className="box2"><span className="mut">Collect now</span><b>{Math.max(0, N(sf.admissionFee) - N(sf.discount)) + (sf.firstPaid ? N(sf.fee) : 0)} BDT</b><span className="mut">Still due (first month)</span><b>{sf.firstPaid ? 0 : N(sf.fee)} BDT</b></div></>}
       {I(sf, setSf, 'note', 'Special note (optional)', { style: { width: '100%' } })}{I(sf, setSf, 'discountNote', 'Discount note (optional)', { style: { width: '100%' } })}
       <div className="row" style={{ marginTop: 8 }}><button disabled={busy} onClick={saveStudent}>{editId ? 'Save' : 'Create & print slip'}</button><button className="ghost" onClick={() => setSf(null)}>Cancel</button></div></Modal>}
+    {up && <Modal onClose={() => setUp(false)}><h3>Upload marks sheet</h3>
+      <p className="mut" style={{ marginTop: 0 }}>Excel (.xlsx) or CSV file, one student per row, with these columns:</p>
+      <div className="tw"><table><tbody><tr><th>Column 1</th><td>Student ID (6 digits)</td></tr><tr><th>Column 2</th><td>{(dr || rf).type === 'mcq' ? 'MCQ marks' : 'CQ marks'}</td></tr><tr><th>Column 3</th><td>{(dr || rf).type === 'both' ? 'MCQ marks' : 'leave blank'}</td></tr></tbody></table></div>
+      <p className="mut">A header row is fine. Blank marks mean absent. You can still correct any mark before publishing.</p>
+      <div className="row"><button className="ghost" onClick={templateCsv}><Ic n="download" /> Download template</button></div>
+      <input type="file" accept=".xlsx,.xls,.csv" style={{ width: '100%', marginTop: 10 }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) doUpload(f); }} /></Modal>}
     {cr && <Modal onClose={() => setCr(null)}><h3>{cr.reset ? 'New password ready' : 'Student created'} ✓</h3><p className="mut" style={{ marginTop: 0 }}>{cr.s.name}</p>
       <div className="box2"><span className="mut">Student ID</span><b className="mono">{cr.s.sid}</b><span className="mut">Password</span><b className="mono">{cr.pw}</b></div><p className="mut">Write it down or print it — the password is not shown again.</p>
       <div className="row"><button onClick={() => navigator.clipboard?.writeText(`ID: ${cr.s.sid}\nPassword: ${cr.pw}`).then(() => flash('Copied'))}>Copy</button>{!cr.reset && <button className="ghost" onClick={() => slip(cr.s, cr.pw)}>Print slip</button>}<button className="ghost" onClick={() => setCr(null)}>Done</button></div></Modal>}
@@ -302,6 +354,6 @@ export default function Admin() {
       {tk.length > 0 && <div className="row" style={{ justifyContent: 'space-between' }}><b>{tk.length} month{tk.length > 1 ? 's' : ''} = {tk.length * N(det.s.fee)} BDT</b><button disabled={busy} onClick={savePayment}>Save payment</button></div>}
       <h3>Payments</h3>{det.pay.map(x => <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}><span>{new Date(x.createdAt).toLocaleDateString()} <span className="chip">{x.type || 'monthly'}{x.forMonth ? ' · ' + monthLabel(x.forMonth) : ''}</span>{x.signedBy && <span className="mut"> · signed {cleanSign(x.signedBy)}</span>}</span><b>{x.amount}</b></div>)}{!det.pay.length && <p className="mut">None.</p>}
       <h3>Attendance</h3>{det.at.map(a => { const d = Object.values(a.days || {}); return <div key={a.id}>{a.month}: <b>{d.filter(Boolean).length}/{d.length}</b> days</div>; })}{!det.at.length && <p className="mut">None.</p>}
-      <h3>Results</h3>{det.sc.map(x => <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}><span>{x.month} · {x.title}</span><b>{x.marks}/{x.total} ({Math.round(x.marks / x.total * 100)}%)</b></div>)}{!det.sc.length && <p className="mut">None.</p>}</Modal>}
+      <h3>Results</h3>{det.sc.map(x => <div key={x.id} className="row" style={{ justifyContent: 'space-between' }}><span>{fmtD(x.date) || x.month} · {x.title}</span><b>{x.marks}/{x.total} ({Math.round(x.marks / x.total * 100)}%)</b></div>)}{!det.sc.length && <p className="mut">None.</p>}</Modal>}
   </Shell>;
 }

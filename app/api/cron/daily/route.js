@@ -1,9 +1,12 @@
-import { adminDb, bucket } from '@/lib/admin';
+import { adminDb, adminAuth, bucket } from '@/lib/admin';
 import { sendSMS, T } from '@/lib/sms';
 import { FieldValue } from 'firebase-admin/firestore';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { randomBytes } from 'crypto';
 export const maxDuration = 60;
+const ymOf = ts => new Date(ts + 6 * 36e5).toISOString().slice(0, 7);
+const addM = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
+let logoP; const getLogo = () => logoP ||= fetch(`${process.env.SITE_URL}/logo.png`).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null); // fetched once per run
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const smsOk = r => /"response_code"\s*:\s*202/.test(String(r));
 async function pool(items, n, fn, alive) { for (let i = 0; i < items.length; i += n) { if (!alive()) return false; await Promise.all(items.slice(i, i + n).map(fn)); } return true; }
@@ -16,7 +19,7 @@ export async function GET(req) {
   const prev = new Date(Date.UTC(bd.getUTCFullYear(), bd.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
   const repYm = day === lastDay ? ym : day === 1 ? prev : null; // day 1 = retry for anything missed
   const students = (await adminDb.collection('students').where('active', '==', true).get()).docs.map(d => ({ id: d.id, ...d.data() }));
-  const log = { due: 0, report: 0, routine: 0, failed: 0, partial: false };
+  const log = { due: 0, report: 0, routine: 0, warned: 0, deactivated: 0, failed: 0, partial: false };
   const upd = (s, o) => adminDb.doc(`students/${s.id}`).update(o);
   const note = (s, text) => adminDb.collection('notifications').add({ studentUid: s.id, aud: s.id, title: text.slice(0, 70), body: text.length > 70 ? text : '', createdAt: Date.now() });
   const sms = async (s, kind, text) => {
@@ -44,6 +47,7 @@ export async function GET(req) {
       const present = Object.values(att).filter(Boolean).length, total = Object.keys(att).length;
       const pdf = await PDFDocument.create(), pg = pdf.addPage([420, 560]), f = await pdf.embedFont(StandardFonts.Helvetica);
       let y = 520; const line = (t, sz = 12) => { pg.drawText(String(t).replace(/[^\x20-\x7E]/g, '') || '-', { x: 40, y, size: sz, font: f }); y -= sz + 10; };
+      try { const lb = await getLogo(); if (lb) { const img = await pdf.embedPng(lb), sc = Math.min(110 / img.width, 36 / img.height); pg.drawImage(img, { x: 420 - 40 - img.width * sc, y: 560 - 22 - img.height * sc, width: img.width * sc, height: img.height * sc }); } } catch { } // logo, top right
       line(`Monthly Report - ${repYm}`, 18); line(`${s.name}   ID: ${s.sid}   Class ${s.classNo}`);
       line(`Attendance: ${present}/${total} days`); line(`Due: ${s.due} BDT`); y -= 8; line('Results:', 14);
       sc.forEach(r => line(`${r.title}: ${r.marks}/${r.total} (${Math.round(r.marks / r.total * 100)}%)`));
@@ -53,6 +57,14 @@ export async function GET(req) {
       if (await sms(s, 'report', T.report(s, repYm, `${process.env.SITE_URL}/r/${tk}`))) { await upd(s, { lastReport: repYm }); await note(s, `Your ${repYm} report was sent to your parent.`); log.report++; }
     }, alive); if (!done) log.partial = true;
   }
+  // Overdue accounts (only students with the tuition ledger): warn at 3 unpaid months, deactivate when MORE than 3 are unpaid
+  // and the warning is at least 3 days old.
+  await pool(students.filter(s => s.fee > 0 && s.joinMonth), 20, async s => {
+    let unpaid = 0; for (let m = s.joinMonth; m <= ym; m = addM(m, 1)) if (!s.paid?.[m]) unpaid++;
+    if (unpaid < 3) { if (s.deactWarnAt) await upd(s, { deactWarnAt: FieldValue.delete() }); return; }
+    if (!s.deactWarnAt) { await note(s, `Your tuition is unpaid for ${unpaid} months. Your profile will be deactivated if more than 3 months are unpaid. Please pay now.`); await sms(s, 'warn', T.warn(s, unpaid)); await upd(s, { deactWarnAt: Date.now() }); log.warned++; }
+    else if (unpaid > 3 && Date.now() - s.deactWarnAt >= 3 * 864e5) { await adminAuth.updateUser(s.id, { disabled: true }).catch(() => { }); await upd(s, { active: false }); await sms(s, 'off', T.off(s)); log.deactivated++; }
+  }, alive);
   // Tomorrow's routine, once per student per day
   const tom = DAYS[new Date(bd.getTime() + 864e5).getUTCDay()];
   const tomYmd = new Date(bd.getTime() + 864e5).toISOString().slice(0, 10);

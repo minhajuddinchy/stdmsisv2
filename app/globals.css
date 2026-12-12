@@ -79,3 +79,8 @@ input[type=checkbox],input[type=radio]{accent-color:var(--pri);width:18px;height
 .pl-logo{width:58px;height:58px;border-radius:18px;background:var(--pri);color:#fff;display:grid;place-items:center;font:700 26px var(--f1),sans-serif;animation:pulse 1.2s ease-in-out infinite}
 .pl-bar{width:120px;height:4px;border-radius:4px;background:var(--soft);overflow:hidden}.pl-bar i{display:block;width:40%;height:100%;background:var(--pri);border-radius:4px;animation:slide 1s ease-in-out infinite}
 @keyframes pulse{50%{transform:scale(1.08)}}@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+
+/* ===== attendance calendar ===== */
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:12px 0}.cal .h{font-size:11px;color:var(--mut);text-align:center;padding:4px 0}
+.cal .d{aspect-ratio:1;max-height:56px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;background:var(--soft)}.cal .d.off{background:none;opacity:.45}.cal .d.today{outline:2px solid var(--pri)}
+.dotc{width:8px;height:8px;border-radius:50%;display:block}.dotc.g{background:#22c55e}.dotc.r{background:#ef4444}.dotc.b{background:#3b82f6}
