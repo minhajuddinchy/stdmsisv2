@@ -7,6 +7,6 @@ export async function POST(req) {
     if (!(await adminDb.doc(`admins/${uid}`).get()).exists) throw new Error('forbidden');
     const { aud, title, body, link } = await req.json();
     if (!title || (aud !== 'all' && typeof aud !== 'number' && typeof aud !== 'string')) throw new Error('bad request');
-    return Response.json({ sent: await pushTo(aud, title, body || '', link || '/student') });
+    return Response.json(await pushTo(aud, title, body || '', link || '/student'));
   } catch (e) { return Response.json({ error: String(e.message) }, { status: 400 }); }
 }

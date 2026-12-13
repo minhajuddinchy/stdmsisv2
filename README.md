@@ -23,3 +23,5 @@ Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> 
 
 ## v13 - Android app (PWA + TWA) and push notifications
 Set NEXT_PUBLIC_FB_VAPID_KEY (Firebase > Project settings > Cloud Messaging > Web Push certificates), then follow the APK guide.
+
+Push needs 3 env vars: NEXT_PUBLIC_FB_VAPID_KEY, NEXT_PUBLIC_FB_SENDER_ID (+ Redeploy).
