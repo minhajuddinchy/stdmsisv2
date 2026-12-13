@@ -42,6 +42,8 @@ export default function Admin() {
   const [drafts, setDrafts] = useState([]), [dr, setDr] = useState(null), [sv, setSv] = useState('saved'), [rf, setRf] = useState(null), [bfil, setBfil] = useState(''), [cr, setCr] = useState(null), [cl, setCl] = useState({ on: false, dates: [], d: '' }), [tk, setTk] = useState([]), [idq, setIdq] = useState(''), [up, setUp] = useState(false), [pg, setPg] = useState(0), [lpg, setLpg] = useState(0), saveT = useRef();
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 6000); }; // type: 'ok' | 'err'
   const audit = (a, d = '') => addDoc(collection(db, 'auditLogs'), { by: auth.currentUser.email, a, d, at: Date.now() });
+  // phone push for the same audience (aud = 'all' | class number | batch id | student uid); never blocks the main action
+  const push = async (aud, title, body = '', link = '') => { try { await fetch('/api/admin/push', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ aud, title, body, link }) }); } catch { } };
   const S = collection(db, 'students'), count = async q => (await getCountFromServer(q)).data().count;
   const loadB = async () => { const b = await list(collection(db, 'batches')); setB(b); setBid(x => x || b[0]?.id || ''); const per = {}; await Promise.all(b.map(async x => per[x.id] = await count(query(S, where('batchId', '==', x.id), where('active', '==', true))))); setCnt({ active: await count(query(S, where('active', '==', true))), per }); };
   const loadS = async () => { if (bid) setS((await list(query(S, where('batchId', '==', bid)))).sort((a, b) => a.sid.localeCompare(b.sid))); };
@@ -113,12 +115,12 @@ export default function Admin() {
     const ops = months.map(m => b => b.set(doc(collection(db, 'payments')), { studentUid: st.id, sid: st.sid, name: st.name, amount: fee, type: 'monthly', forMonth: m, month: ym, signedBy: who, createdAt: now }));
     ops.push(b => b.set(doc(db, 'students', st.id), { paid: Object.fromEntries(months.map(m => [m, true])), due: increment(-dueNow) }, { merge: true }));
     ops.push(b => b.set(doc(collection(db, 'notifications')), { studentUid: st.id, aud: st.id, title: 'Tuition payment received', body: `Tuition for ${months.map(monthLabel).join(', ')} (${amt} BDT) received. Thank you!\nReceived by: ${who}`, link: '', createdAt: now }));
-    await chunked(ops); audit('tuition payment', `${st.sid} ${months.join(',')} ${amt}`); flash(`Saved ${amt} BDT — ${st.name} notified`); await openDet(st); loadS();
+    push(st.id, 'Tuition payment received', `Tuition for ${months.map(monthLabel).join(', ')} (${amt} BDT) received. Thank you!`); await chunked(ops); audit('tuition payment', `${st.sid} ${months.join(',')} ${amt}`); flash(`Saved ${amt} BDT — ${st.name} notified`); await openDet(st); loadS();
   });
   // saves a batch routine, stamps "last updated" and (optionally) tells the batch
   const saveRoutine = async (id, items, notify = true) => {
     await setDoc(doc(db, 'routines', id), { batchId: id, classNo: null, all: false, items, updatedAt: Date.now() });
-    if (notify) await addDoc(collection(db, 'notifications'), { studentUid: null, aud: id, title: 'Class routine updated', body: 'Your class routine has been changed. Please check the routine on your Home page.', link: '', createdAt: Date.now() });
+    if (notify) await addDoc(collection(db, 'notifications'), { studentUid: null, aud: id, title: 'Class routine updated', body: 'Your class routine has been changed. Please check the routine on your Home page.', link: '', createdAt: Date.now() }); if (notify) push(id, 'Class routine updated', 'Your class routine has been changed.');
   };
 
   // ---------- Results: form -> draft (autosaved) -> publish ----------
@@ -190,6 +192,7 @@ export default function Admin() {
     else ops.push(b => b.set(doc(collection(db, 'notifications')), { studentUid: null, aud: c, title: `Result published: ${d.title}`, body: `${d.subject} · ${d.date}\nOpen the Results tab to see your marks and rank.`, link: '', createdAt: now }));
     ops.push(b => b.delete(doc(db, 'resultDrafts', d.id)));
     await chunked(ops);
+    if (!d.examId) push(c, `Result published: ${d.title}`, `${d.subject} · ${fmtD(d.date)}. Open the Results tab for your marks and rank.`);
     if (d.examId) await Promise.all(pubS.map(st => recalc(st.id))); // an edit changes old numbers, so rebuild each student's average
     audit(d.examId ? 'edit result' : 'publish result', `${d.title} class ${c}`); setDr(null); setRf(null); setBfil(''); await loadResults(); flash('Result published — students notified'); loadS();
   });
@@ -205,19 +208,19 @@ export default function Admin() {
   const publishOther = safe(async () => {
     const now = Date.now(), t = tf(); if (!p.title.trim()) throw new Error('Title required');
     const note = (title, body = '', link = '') => b => b.set(doc(collection(db, 'notifications')), { studentUid: null, title, body, link, createdAt: now, ...t });
-    const ops = [];
-    if (kind === 'sheet') { ops.push(b => b.set(doc(collection(db, 'sheets')), { title: p.title, url: p.url, createdAt: now, ...t })); ops.push(note(`New resource: ${p.title}`, 'A new lecture sheet was added. Open the Resources tab to download it.', p.url)); }
+    const ops = []; let pa; // pa = push message for this publish
+    if (kind === 'sheet') { ops.push(b => b.set(doc(collection(db, 'sheets')), { title: p.title, url: p.url, createdAt: now, ...t })); ops.push(note(`New resource: ${p.title}`, 'A new lecture sheet was added. Open the Resources tab to download it.', p.url)); pa = [`New resource: ${p.title}`, 'A new lecture sheet was added.']; }
     else {
       if (cl.on && !cl.dates.length) throw new Error('Pick at least one closed date');
       const body = cl.on ? `${p.body || ''}\n\nClass closed on: ${cl.dates.map(dayLabel).join(', ')}`.trim() : p.body;
-      ops.push(note(p.title, body, p.link));
+      ops.push(note(p.title, body, p.link)); pa = [p.title, body];
       if (cl.on) ops.push(b => b.set(doc(collection(db, 'closures')), { aud: t.aud, dates: cl.dates, title: p.title, createdAt: now })); // drives the red routine rows
     }
-    await chunked(ops); audit('publish ' + kind, p.title); setP({ title: '', total: 100, url: '', body: '' }); setCl({ on: false, dates: [], d: '' }); flash('Published — students notified');
+    await chunked(ops); pa && push(t.aud, pa[0], pa[1], '/student'); audit('publish ' + kind, p.title); setP({ title: '', total: 100, url: '', body: '' }); setCl({ on: false, dates: [], d: '' }); flash('Published — students notified');
   });
   const exportPays = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = fx.pays.map(x => { const st = names[x.studentUid] || {}; return [new Date(x.createdAt).toLocaleDateString('en-GB'), x.sid || st.sid || '', x.name || st.name || '', x.type || 'monthly', x.forMonth || '', x.amount, cleanSign(x.signedBy)].map(q).join(','); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + ['date,id,name,type,for month,amount,signed by', ...rows].join('\n')], { type: 'text/csv' })); a.download = `collections-${fm}.csv`; a.click(); };
   const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
-  const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
+  const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('No student with that ID'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); push(s[0].id, nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), nt.text); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`Sent to ${s[0].name}`); });
   // search by ID, mobile number (student or parent) or name (starts with)
   const search = safe(async e => {
     e.preventDefault(); const t = q.trim(); if (!t) return setHit(null);

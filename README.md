@@ -20,3 +20,6 @@ Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> 
 - Result "Upload sheet" (xlsx/csv) + ID-first manual entry; attendance calendar; paging (10/page, logs 20/page); search by ID/name/mobile
 - Auto warning at 3 unpaid months, auto-deactivation when more than 3 (cron)
 - Replace `public/logo.png` and `public/stdmsis-favicon.png` with your own images (same names). Edit developer details in `lib/info.js`.
+
+## v13 - Android app (PWA + TWA) and push notifications
+Set NEXT_PUBLIC_FB_VAPID_KEY (Firebase > Project settings > Cloud Messaging > Web Push certificates), then follow the APK guide.

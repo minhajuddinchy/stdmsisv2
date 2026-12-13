@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { onAuthStateChanged, signOut, updatePassword } from 'firebase/auth';
 import { collection, doc, getDoc, updateDoc, query, where } from 'firebase/firestore';
-import { auth, db, list } from '@/lib/firebase';
+import { app, auth, db, list } from '@/lib/firebase';
 import { ymBD } from '@/lib/date';
 import { Shell, Skeleton, useTab } from '@/components/Shell';
 import { appReady } from '@/lib/ready';
@@ -62,7 +62,7 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [perm, setPerm] = useState('default'), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
   const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], closedAll: j.closedAll || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
@@ -78,6 +78,23 @@ export default function Student() {
     setErr(errs.length ? [...new Set(errs)].join(' · ') : '');
     appReady(); // first screen is ready -> the splash screen can go
   }), []);
+  // ---- push notifications (Firebase Cloud Messaging); the messaging code is loaded only when needed ----
+  const registerToken = async () => {
+    const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
+    if (!(await isSupported())) { setPerm('unsupported'); return false; }
+    const token = await getToken(getMessaging(app), { vapidKey: process.env.NEXT_PUBLIC_FB_VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
+    if (!token) return false;
+    await fetch('/api/student/push-token', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ token }) });
+    return true;
+  };
+  const enablePush = async () => {
+    try {
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) return setPerm('unsupported');
+      const p = await Notification.requestPermission(); setPerm(p); if (p !== 'granted') return flash('Notifications are blocked. Allow them in your phone settings.', 'err');
+      flash(await registerToken() ? 'Notifications are on' : 'Could not turn on notifications', 'ok');
+    } catch (e) { flash(e.message, 'err'); }
+  };
+  useEffect(() => { if (!s) return; if (!('Notification' in window)) return setPerm('unsupported'); setPerm(Notification.permission); if (Notification.permission === 'granted') registerToken().catch(() => { }); }, [s]); // keeps the device token fresh
   useEffect(() => { if (!s) return; const f = () => document.visibilityState === 'visible' && loadFeed().catch(() => { }); const i = setInterval(f, 90000); window.addEventListener('focus', f); return () => { clearInterval(i); window.removeEventListener('focus', f); }; }, [s]);
   if (!s) return <Skeleton />;
   const mS = d.scores.filter(x => x.month === ym), avg = mS.length ? Math.round(mS.reduce((a, x) => a + x.marks / x.total * 100, 0) / mS.length) : null;
@@ -123,6 +140,9 @@ export default function Student() {
       <div className="card"><div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}><span className="logo" style={{ width: 52, height: 52, fontSize: 22, flex: 'none' }}>{(s.name || '?')[0]}</span><div style={{ minWidth: 0 }}><b style={{ fontSize: 18 }}>{s.name}</b><div className="mut">ID: {s.sid}</div><div className="mut">Class {s.classNo} [{d.batch}]</div></div></div></div>
       {/* payment history: a new row appears as soon as the admin saves a payment */}
       <div className="card tw"><h3>Payment history</h3><table><thead><tr><th>Month</th><th>Amount</th><th>Date</th><th>Sign</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'Admission' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString('en-GB')}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">No payments yet.</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>Current due: {s.due} BDT</b></p>}</div>
+      <div className="card"><h3>Push notifications</h3><p className="mut" style={{ marginTop: 0 }}>Get results, notices and payment updates on this phone, even when the app is closed.</p>
+        {perm === 'granted' ? <span className="chip"><Ic n="check_circle" s={16} /> On for this device</span> : perm === 'unsupported' ? <p className="mut" style={{ margin: 0 }}>This browser does not support push notifications.</p> : <button onClick={enablePush}><Ic n="notifications" /> Turn on notifications</button>}
+        {perm === 'denied' && <p className="risk" style={{ marginBottom: 0 }}>Blocked — allow notifications for this app in your phone settings.</p>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>Change password</h3><input type="password" placeholder="New password (6+ chars)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('Password changed ✔'); setPw(''); } catch { flash('Failed — log out, log in again, then retry.', 'err'); } }}>Update</button></div>
       <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> Log out</button>
       <div className="mut" style={{ textAlign: 'center', marginTop: 20, fontSize: 12 }}>Version {APP_VERSION}<br />Developed by synapsedev</div></>}
