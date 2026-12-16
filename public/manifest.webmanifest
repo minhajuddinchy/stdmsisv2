@@ -1,14 +1,14 @@
 {
  "id": "/",
- "name": "Student Management",
- "short_name": "StdMS",
+ "name": "স্টুডেন্ট ম্যানেজমেন্ট",
+ "short_name": "স্টুডেন্ট",
  "start_url": "/login",
  "scope": "/",
  "display": "standalone",
  "orientation": "portrait",
- "background_color": "#f6f7f9",
- "theme_color": "#4f46e5",
- "lang": "en",
+ "background_color": "#f3f8f6",
+ "theme_color": "#0f766e",
+ "lang": "bn",
  "icons": [
   {
    "src": "/icon-192.png",

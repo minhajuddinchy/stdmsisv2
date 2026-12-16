@@ -25,3 +25,8 @@ Batches (class, time, days, seats, fees) -> Students (form + printable slip) -> 
 Set NEXT_PUBLIC_FB_VAPID_KEY (Firebase > Project settings > Cloud Messaging > Web Push certificates), then follow the APK guide.
 
 Push needs 3 env vars: NEXT_PUBLIC_FB_VAPID_KEY, NEXT_PUBLIC_FB_SENDER_ID (+ Redeploy).
+
+## v14 - Bangla UI + new "khata" theme
+- Whole interface in Bangla (English words written in Bangla script where people say them that way). Labels live in the pages; tab/day names in `lib/bn.js`.
+- Mascot "Tuni" + first-login tour (`components/Intro.js`), help button for admin, "tutorial again" button in student Profile.
+- Login page video: paste a link in `lib/info.js` -> `LOGIN_VIDEO` (YouTube / Google Drive / .mp4). Empty = hidden.

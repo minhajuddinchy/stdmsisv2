@@ -6,9 +6,9 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Pr
 self.addEventListener('fetch', e => { if (e.request.mode === 'navigate') e.respondWith(fetch(e.request).catch(() => caches.match(OFFLINE))); });
 // push message from the server (lib/push.js): { data: { title, body, link } }
 self.addEventListener('push', e => {
-  let p = {}; try { p = e.data ? e.data.json() : {}; } catch { p = { title: 'Notification', body: e.data ? e.data.text() : '' }; }
+  let p = {}; try { p = e.data ? e.data.json() : {}; } catch { p = { title: 'নোটিফিকেশন', body: e.data ? e.data.text() : '' }; }
   const n = p.notification || p.data || p, link = n.link || (p.data && p.data.link) || '/student';
-  e.waitUntil(self.registration.showNotification(n.title || 'Notification', { body: n.body || '', icon: '/icon-192.png', badge: '/icon-192.png', data: { link } }));
+  e.waitUntil(self.registration.showNotification(n.title || 'নোটিফিকেশন', { body: n.body || '', icon: '/icon-192.png', badge: '/icon-192.png', data: { link } }));
 });
 // tapping a notification opens / focuses the app
 self.addEventListener('notificationclick', e => {

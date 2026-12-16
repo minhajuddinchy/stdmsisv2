@@ -19,17 +19,17 @@ export async function POST(req) {
   try {
     const { email } = await guard(req);
     const b = await req.json();
-    if (!b.name?.trim()) throw new Error('Name required');
+    if (!b.name?.trim()) throw new Error('নাম দিন');
     const batch = (await adminDb.doc(`batches/${b.batchId}`).get()).data();
-    if (!batch) throw new Error('Select a valid batch');
-    if (batch.classNo !== Number(b.classNo)) throw new Error('Batch does not belong to that class');
+    if (!batch) throw new Error('সঠিক ব্যাচ বাছুন');
+    if (batch.classNo !== Number(b.classNo)) throw new Error('এই ব্যাচ ওই ক্লাসের নয়');
     const n = (await adminDb.collection('students').where('batchId', '==', b.batchId).where('active', '==', true).count().get()).data().count;
-    if (batch.capacity && n >= batch.capacity) throw new Error('This batch is full');
+    if (batch.capacity && n >= batch.capacity) throw new Error('এই ব্যাচে আর আসন খালি নেই');
     const pp = String(b.parentPhone || '').replace(/\s|-/g, '');
-    if (!/^(\+?88)?01\d{9}$/.test(pp)) throw new Error('Parent phone must be like 01XXXXXXXXX');
-    if (b.password && b.password.length < 6) throw new Error('Password needs 6+ characters');
+    if (!/^(\+?88)?01\d{9}$/.test(pp)) throw new Error('অভিভাবকের ফোন নম্বর 01XXXXXXXXX ধরনের হতে হবে');
+    if (b.password && b.password.length < 6) throw new Error('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে');
     for (let i = 0; i < 20 && !sid; i++) { const c = String(randomInt(100000, 1000000)); try { await adminDb.doc(`sids/${c}`).create({ at: Date.now() }); sid = c; } catch { } }
-    if (!sid) throw new Error('Could not allocate ID, retry');
+    if (!sid) throw new Error('আইডি তৈরি করা যায়নি, আবার চেষ্টা করুন');
     const password = (b.password || '').trim() || newPw(), ym = ymBD(), fee = Number(b.fee) || 0, adm = Number(b.admissionFee) || 0, disc = Math.max(0, Number(b.discount) || 0), first = !!b.firstPaid, net = Math.max(0, adm - disc), now = Date.now();
     const u = await adminAuth.createUser({ email: `${sid}@sms.local`, password, displayName: b.name.trim() });
     await adminDb.doc(`students/${u.uid}`).set({
@@ -40,7 +40,7 @@ export async function POST(req) {
     const pay = (amount, type, forMonth) => adminDb.collection('payments').add({ studentUid: u.uid, sid, name: b.name.trim(), amount, type, forMonth: forMonth || null, month: ym, signedBy: cleanSign(email) || 'Admin', createdAt: now });
     if (net > 0) await pay(net, 'admission');
     if (first && fee > 0) await pay(fee, 'monthly', ym);
-    if (net > 0 || (first && fee > 0)) await adminDb.collection('notifications').add({ studentUid: u.uid, aud: u.uid, title: 'Admission payment received', body: `Admission fee ${net} BDT${first ? ` and first month fee ${fee} BDT` : ''} received. Welcome!`, link: '', createdAt: now });
+    if (net > 0 || (first && fee > 0)) await adminDb.collection('notifications').add({ studentUid: u.uid, aud: u.uid, title: 'ভর্তির টাকা জমা হয়েছে', body: `ভর্তি ফি ${net} টাকা${first ? ` ও প্রথম মাসের ফি ${fee} টাকা` : ''} জমা হয়েছে। স্বাগতম!`, link: '', createdAt: now });
     return Response.json({ sid, password });
   } catch (e) { if (sid) await adminDb.doc(`sids/${sid}`).delete().catch(() => { }); return fail(e); }
 }
@@ -49,7 +49,7 @@ export async function PATCH(req) {
   try {
     await guard(req);
     const { uid, action, active } = await req.json();
-    if (!(await adminDb.doc(`students/${uid}`).get()).exists) throw new Error('Student not found');
+    if (!(await adminDb.doc(`students/${uid}`).get()).exists) throw new Error('স্টুডেন্ট পাওয়া যায়নি');
     if (action === 'reset') { const password = newPw(); await adminAuth.updateUser(uid, { password }); return Response.json({ password }); }
     if (action === 'active') { await adminAuth.updateUser(uid, { disabled: !active }); await adminDb.doc(`students/${uid}`).update({ active: !!active }); return Response.json({ ok: true }); }
     throw new Error('Unknown action');

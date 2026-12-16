@@ -55,7 +55,7 @@ export async function GET(req) {
       if (!sc.length) line('No exams this month');
       const tk = randomBytes(9).toString('base64url'), path = `reports/${s.sid}-${repYm}-${tk}.pdf`, file = bucket.file(path);
       await file.save(Buffer.from(await pdf.save()), { contentType: 'application/pdf' }); await adminDb.doc(`reportLinks/${tk}`).set({ path, exp: Date.now() + 30 * 864e5 });
-      if (await sms(s, 'report', T.report(s, repYm, `${process.env.SITE_URL}/r/${tk}`))) { await upd(s, { lastReport: repYm }); await note(s, `Your ${repYm} report was sent to your parent.`); log.report++; }
+      if (await sms(s, 'report', T.report(s, repYm, `${process.env.SITE_URL}/r/${tk}`))) { await upd(s, { lastReport: repYm }); await note(s, `আপনার ${repYm} মাসের রিপোর্ট অভিভাবকের ফোনে পাঠানো হয়েছে।`); log.report++; }
     }, alive); if (!done) log.partial = true;
   }
   // Overdue accounts (only students with the tuition ledger): warn at 3 unpaid months, deactivate when MORE than 3 are unpaid
@@ -63,7 +63,7 @@ export async function GET(req) {
   await pool(students.filter(s => s.fee > 0 && s.joinMonth), 20, async s => {
     let unpaid = 0; for (let m = s.joinMonth; m <= ym; m = addM(m, 1)) if (!s.paid?.[m]) unpaid++;
     if (unpaid < 3) { if (s.deactWarnAt) await upd(s, { deactWarnAt: FieldValue.delete() }); return; }
-    if (!s.deactWarnAt) { await note(s, `Your tuition is unpaid for ${unpaid} months. Your profile will be deactivated if more than 3 months are unpaid. Please pay now.`); await sms(s, 'warn', T.warn(s, unpaid)); await upd(s, { deactWarnAt: Date.now() }); log.warned++; }
+    if (!s.deactWarnAt) { await note(s, `আপনার ${unpaid} মাসের বেতন বাকি। ৩ মাসের বেশি বাকি থাকলে প্রোফাইল নিষ্ক্রিয় হয়ে যাবে। অনুগ্রহ করে দ্রুত পরিশোধ করুন।`); await sms(s, 'warn', T.warn(s, unpaid)); await upd(s, { deactWarnAt: Date.now() }); log.warned++; }
     else if (unpaid > 3 && Date.now() - s.deactWarnAt >= 3 * 864e5) { await adminAuth.updateUser(s.id, { disabled: true }).catch(() => { }); await upd(s, { active: false }); await sms(s, 'off', T.off(s)); log.deactivated++; }
   }, alive);
   // Tomorrow's routine, once per student per day
@@ -73,7 +73,7 @@ export async function GET(req) {
   const routines = {}; (await adminDb.collection('routines').get()).forEach(d => routines[d.id] = d.data().items || []);
   await pool(students.filter(s => s.lastRoutine !== ymd), 20, async s => {
     const it = (routines[s.batchId] || []).filter(i => i.day === tom);
-    if (it.length) { const closed = closedAud.has('all') || closedAud.has(s.classNo) || closedAud.has(s.batchId); await note(s, closed ? `Class is closed tomorrow (${tom}).` : `Tomorrow (${tom}): ` + it.map(i => `${i.time} ${i.subject}`).join(', ')); log.routine++; }
+    if (it.length) { const closed = closedAud.has('all') || closedAud.has(s.classNo) || closedAud.has(s.batchId); await note(s, closed ? `কাল (${tom}) ক্লাস বন্ধ।` : `কালকের ক্লাস (${tom}): ` + it.map(i => `${i.time} ${i.subject}`).join(', ')); log.routine++; }
     await upd(s, { lastRoutine: ymd });
   }, alive);
   // housekeeping: notifications expire after 15 days; snapshot expected income for the finished month
