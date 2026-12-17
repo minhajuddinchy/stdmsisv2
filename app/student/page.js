@@ -9,6 +9,7 @@ import { Shell, Skeleton, useTab } from '@/components/Shell';
 import { appReady } from '@/lib/ready';
 import { Mascot } from '@/components/Mascot';
 import Intro from '@/components/Intro';
+import PushAsk from '@/components/PushAsk';
 import { DAY_BN, LOCALE } from '@/lib/bn';
 import { APP_VERSION } from '@/lib/info';
 import { Ic } from '@/components/Icon';
@@ -45,14 +46,16 @@ function Graph({ items }) {
 function AttCal({ attMap, routine, closed }) {
   const [m, setM] = useState(ym), [y, mo] = m.split('-').map(Number), dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(), lead = (new Date(Date.UTC(y, mo - 1, 1)).getUTCDay() + 1) % 7;
   const NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], classDays = new Set(routine.map(i => i.day)), rec = attMap[m] || {}, min = Object.keys(attMap).sort()[0] || ym, todayStr = new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
-  const shift = k => setM(new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7)), P = Object.values(rec).filter(Boolean).length, A = Object.values(rec).length - P;
+  const shift = k => setM(new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7)), P = Object.values(rec).filter(Boolean).length, A = Object.values(rec).length - P, C = closed.filter(x => x.startsWith(m)).length, rate = P + A ? Math.round(P / (P + A) * 100) : null;
   const cells = [...Array(lead).fill(null), ...Array.from({ length: dim }, (_, i) => i + 1)];
-  return <>
+  return <div className="calbox" data-tour="cal"><div className="calmain">
     <div className="row" style={{ justifyContent: 'space-between' }}><button className="icon" aria-label="আগের মাস" disabled={m <= min} onClick={() => shift(-1)}><Ic n="chevron_left" /></button><b>{new Date(m + '-01T00:00:00Z').toLocaleDateString(LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' })}</b><button className="icon" aria-label="পরের মাস" disabled={m >= ym} onClick={() => shift(1)}><Ic n="chevron_right" /></button></div>
     <div className="cal">{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => <div key={w} className="h">{DAY_BN[w]}</div>)}
       {cells.map((dd, i) => { if (dd === null) return <div key={'e' + i} />; const key = String(dd).padStart(2, '0'), date = `${m}-${key}`, isClass = classDays.has(NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]), dot = closed.includes(date) ? 'b' : rec[key] === true ? 'g' : rec[key] === false ? 'r' : '';
-        return <div key={dd} className={'d' + (isClass || dot ? '' : ' off') + (date === todayStr ? ' today' : '')}><span>{dd}</span>{dot && <i className={'dotc ' + dot} />}</div>; })}</div>
-    <div className="row mut" style={{ gap: 14 }}><span><i className="dotc g" style={{ display: 'inline-block' }} /> উপস্থিত {P}</span><span><i className="dotc r" style={{ display: 'inline-block' }} /> অনুপস্থিত {A}</span><span><i className="dotc b" style={{ display: 'inline-block' }} /> ক্লাস বন্ধ</span></div></>;
+        return <div key={dd} className={'d' + (isClass || dot ? '' : ' off') + (date === todayStr ? ' today' : '')}><span>{dd}</span>{dot && <i className={'dotc ' + dot} />}</div>; })}</div></div>
+    <aside className="calside"><h3 style={{ margin: 0 }}>এই মাসের সারাংশ</h3>
+      <div className="lg"><i className="dotc g" /> উপস্থিত <b>{P}</b></div><div className="lg"><i className="dotc r" /> অনুপস্থিত <b>{A}</b></div><div className="lg"><i className="dotc b" /> ক্লাস বন্ধ <b>{C}</b></div>
+      <div><div className="row" style={{ justifyContent: 'space-between' }}><span className="mut">উপস্থিতির হার</span><b>{rate !== null ? rate + '%' : '—'}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: (rate || 0) + '%' }} /></div></div></aside></div>;
 }
 function Tools() {
   const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
@@ -65,7 +68,7 @@ function Tools() {
       {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB), [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [perm, setPerm] = useState('default'), [pushOn, setPushOn] = useState(false), [intro, setIntro] = useState(false), [pushMsg, setPushMsg] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB, 12 * 36e5) /* after 12 hours away the site opens on Home */, [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [perm, setPerm] = useState('default'), [pushOn, setPushOn] = useState(false), [intro, setIntro] = useState(false), [pushAsk, setPushAsk] = useState(null), [pushTried, setPushTried] = useState(false), [pushMsg, setPushMsg] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
   const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], closedAll: j.closedAll || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
@@ -99,13 +102,22 @@ export default function Student() {
     try {
       if (!('Notification' in window) || !('serviceWorker' in navigator)) return setPerm('unsupported');
       const p = await Notification.requestPermission(); setPerm(p); if (p !== 'granted') return flash('নোটিফিকেশন বন্ধ করা আছে। ফোনের সেটিংসে চালু করুন।', 'err');
-      await registerToken(); flash('নোটিফিকেশন চালু হয়েছে');
+      await registerToken(); flash('নোটিফিকেশন চালু হয়েছে'); setPushAsk(null);
     } catch (e) { setPushMsg(e.message); flash(e.message, 'err'); }
   };
   const testPush = async () => { // sends a real push to this student's devices and tells what happened
     try { const j = await (await fetch('/api/student/push-test', { method: 'POST', headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } })).json(); flash(j.ok > 0 ? 'টেস্ট পাঠানো হয়েছে — এখনই দেখতে পাবেন' : j.error || (j.tokens ? 'পুশ গ্রহণ করা হয়নি' : 'এই ডিভাইস এখনো নিবন্ধিত নয়'), j.ok > 0 ? 'ok' : 'err'); } catch (e) { flash(e.message, 'err'); }
   };
-  useEffect(() => { if (!s) return; if (!('Notification' in window)) return setPerm('unsupported'); setPerm(Notification.permission); if (Notification.permission === 'granted') registerToken().catch(e => setPushMsg(e.message)); }, [s]); // keeps the device token fresh
+  useEffect(() => { // check push state at every login; re-register the device token if it is allowed
+    if (!s) return; if (!('Notification' in window)) { setPerm('unsupported'); setPushTried(true); return; } setPerm(Notification.permission);
+    if (Notification.permission === 'granted') registerToken().catch(e => setPushMsg(e.message)).finally(() => setPushTried(true)); else setPushTried(true);
+  }, [s]);
+  useEffect(() => { // push is off (never asked, blocked, or stopped working): Tuni asks on Home, once per visit, after the tour
+    if (!s || intro || tab !== 'home' || !pushTried || pushOn || pushAsk || perm === 'unsupported') return;
+    try { if (sessionStorage.getItem('pushLater')) return; } catch { }
+    setPushAsk(perm === 'denied' ? 'denied' : 'ask');
+  }, [s, intro, tab, pushTried, pushOn, perm]);
+  useEffect(() => { if (perm === 'denied') setPushAsk(a => a ? 'denied' : a); }, [perm]);
   useEffect(() => { if (s) try { if (!localStorage.getItem('intro_' + s.id)) setIntro(true); } catch { } }, [s]); // first login: show the mascot tour once
   useEffect(() => { if (!s) return; const f = () => document.visibilityState === 'visible' && loadFeed().catch(() => { }); const i = setInterval(f, 90000); window.addEventListener('focus', f); return () => { clearInterval(i); window.removeEventListener('focus', f); }; }, [s]);
   if (!s) return <Skeleton />;
@@ -114,32 +126,34 @@ export default function Student() {
   // today in Bangladesh time -> used to highlight today's routine row
   const bdNow = new Date(Date.now() + 6 * 36e5), ymdBD = bdNow.toISOString().slice(0, 10), todayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][bdNow.getUTCDay()], closedToday = d.closed.includes(ymdBD), todayItems = d.routine.filter(i => i.day === todayName);
   const sm = [...new Set([ym, ...d.scores.map(x => x.month).filter(Boolean)])].sort().reverse(); // months that have exams (for the month pickers)
+  const pushLater = () => { try { sessionStorage.setItem('pushLater', '1'); } catch { } setPushAsk(null); }; // ask again on the next visit
   const closeIntro = () => { setIntro(false); try { localStorage.setItem('intro_' + s.id, '1'); } catch { } };
   const logout = () => signOut(auth).then(() => r.push('/login'));
   const unread = d.notes.filter(n => !n.read).length;
   const markRead = async ids => { const todo = ids.filter(i => d.notes.find(n => n.id === i && !n.read)); if (!todo.length) return; setD(x => ({ ...x, notes: x.notes.map(n => todo.includes(n.id) ? { ...n, read: true } : n) })); try { await fetch('/api/student/read', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ ids: todo }) }); } catch { } };
   const openNote = n => { setNote(n); setOpen(false); markRead([n.id]); };
-  const bell = <div className="bellw"><button className="icon" aria-label="নোটিফিকেশন" onClick={() => setOpen(!open)}><Ic n="notifications" />{unread > 0 && <i className="badge">{unread}</i>}</button>
+  const bell = <div className="bellw" data-tour="bell"><button className="icon" aria-label="নোটিফিকেশন" onClick={() => setOpen(!open)}><Ic n="notifications" />{unread > 0 && <i className="badge">{unread}</i>}</button>
     {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>নোটিফিকেশন</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}><Ic n="done_all" s={16} /> সব পড়া হয়েছে</a>}</div>
       {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">কোনো নোটিফিকেশন নেই।</p>}</div></>}</div>;
   return <Shell title={s.name} sub={`ক্লাস ${s.classNo} · ${d.batch} · আইডি ${s.sid}`} right={bell} tabs={STAB} tab={tab} setTab={setTab} toast={toast}> 
-    {intro && <Intro role="student" onClose={closeIntro} />}
+    {intro && <Intro role="student" setTab={setTab} onClose={closeIntro} />}
+    {pushAsk && !intro && <PushAsk mode={pushAsk} msg={pushMsg} onEnable={enablePush} onLater={pushLater} />}
     {err && <div className="card warn"><b>কিছু তথ্য লোড হয়নি ({err}).</b><div className="mut">সমস্যা চলতে থাকলে অ্যাডমিনকে জানান।</div></div>}
     {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}><Ic n="open_in_new" s={18} /> লিংক খুলুন</button>}<button className="ghost" onClick={() => setNote(null)}>বন্ধ করুন</button></div></div></div>}
     {tab === 'home' && <>
       <div className="hero"><Mascot size={60} /><div><b>আসসালামু আলাইকুম, {(s.name || '').split(' ')[0]}!</b><div className="mut">{closedToday ? 'আজ ক্লাস বন্ধ।' : todayItems.length ? 'আজকের ক্লাস: ' + todayItems.map(i => `${i.time} ${i.subject}`).join(', ') : 'আজ কোনো ক্লাস নেই।'}</div></div></div>
       {s.due > 0 && <div className="card warn"><b>ডিউ আছে: {s.due} টাকা</b><div className="mut">অনুগ্রহ করে মাসের ৬ তারিখের মধ্যে পরিশোধ করুন।</div></div>}
       {closedToday && <div className="card" style={{ background: '#FCE2E2', color: '#161a29' }}><b><Ic n="event_busy" /> আজ ক্লাস বন্ধ</b></div>}
-      {/* routine first: today's row is yellow (#FFEE8C), red (#FCE2E2) when class is closed */}
-      <div className="card tw"><h3>ক্লাস রুটিন</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => {
-        const items = d.routine.filter(i => i.day === w), hl = w === todayName && items.length ? (closedToday ? '#FCE2E2' : '#FFEE8C') : null, cs = hl ? { background: hl, color: '#161a29', fontWeight: 600 } : {};
+      {/* routine first: today's row is green (#50D4A2), red (#FCE2E2) when class is closed */}
+      <div className="card tw" data-tour="routine"><h3>ক্লাস রুটিন</h3><table><tbody>{['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(w => {
+        const items = d.routine.filter(i => i.day === w), hl = w === todayName && items.length ? (closedToday ? '#FCE2E2' : '#50D4A2') : null, cs = hl ? { background: hl, color: '#161a29', fontWeight: 600 } : {};
         return <tr key={w}><th style={cs}>{DAY_BN[w]}</th><td style={{ whiteSpace: 'normal', ...cs }}>{closedToday && hl ? 'আজ বন্ধ' : items.map(i => `${i.time} ${i.subject}`).join(' · ') || '—'}</td></tr>; })}</tbody></table>
         {d.closed.length > 0 && <p style={{ marginBottom: 0 }}><Ic n="event_busy" s={18} /> ক্লাস বন্ধ: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString(LOCALE, { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
         {d.routineAt > 0 && <p className="mut" style={{ marginBottom: 0 }}>শেষ আপডেট: {new Date(d.routineAt).toLocaleDateString(LOCALE, { day: '2-digit', month: 'short', year: 'numeric' })}</p>}</div>
       <div className="card stats"><div><div className="mut">এই মাসের গড়</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div><div className="mut">অ্যাটেনডেন্স</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div><div className="mut">ডিউ</div><div className="big">{s.due || 0}</div></div></div>
-      <div className="card"><div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 style={{ margin: 0 }}>মাসিক পারফরম্যান্স</h3><select value={gm} onChange={e => setGm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div><Graph items={d.scores.filter(x => x.month === gm)} /></div></>}
+      <div className="card" data-tour="graph"><div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 style={{ margin: 0 }}>মাসিক পারফরম্যান্স</h3><select value={gm} onChange={e => setGm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div><Graph items={d.scores.filter(x => x.month === gm)} /></div></>}
     {tab === 'results' && (() => { const list = d.scores.filter(x => x.month === rm).sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt); return <>
-      <div className="row" style={{ margin: '12px 0', justifyContent: 'space-between' }}><b>পরীক্ষার রেজাল্ট</b><select value={rm} onChange={e => setRm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div>
+      <div className="row" style={{ margin: '12px 0', justifyContent: 'space-between' }}><b>পরীক্ষার রেজাল্ট</b><select data-tour="rmonth" value={rm} onChange={e => setRm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div>
       {list.map((x, i) => <div key={x.id} className="card">
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><div style={{ minWidth: 0 }}><span className="chip">#{i + 1}</span> <b>{x.title}</b><div className="mut">{[x.subject, sdate(x)].filter(Boolean).join(' · ')}</div></div><div className="big">{Math.round(x.marks / x.total * 100)}%</div></div>
         <div className="grid" style={{ marginTop: 10, gridTemplateColumns: 'repeat(auto-fit,minmax(96px,1fr))' }}>
@@ -147,23 +161,17 @@ export default function Student() {
           {x.rankBatch && <div><div className="mut">ব্যাচে র‍্যাংক</div><b>{x.rankBatch}</b><span className="mut"> / {x.nBatch}</span></div>}{x.rankClass && <div><div className="mut">ক্লাসে র‍্যাংক</div><b>{x.rankClass}</b><span className="mut"> / {x.nClass}</span></div>}</div></div>)}
       {!list.length && <div className="card mut">এই মাসে কোনো পরীক্ষা হয়নি।</div>}</>; })()}
     {tab === 'attendance' && <div className="card"><AttCal attMap={d.attMap} routine={d.routine} closed={d.closedAll} /></div>}
-    {tab === 'resources' && <div className="card"><h3>লেকচার শিট</h3><input placeholder="লেকচার শিট খুঁজুন…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
+    {tab === 'resources' && <div className="card"><h3>লেকচার শিট</h3><input data-tour="rsearch" placeholder="লেকচার শিট খুঁজুন…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
       {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
       {!d.sheets.length && <p className="mut">এখনো কিছু নেই।</p>}</div>}
     {tab === 'tools' && <Tools />}
     {tab === 'profile' && <>
       <div className="card"><div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}><span className="logo" style={{ width: 52, height: 52, fontSize: 22, flex: 'none' }}>{(s.name || '?')[0]}</span><div style={{ minWidth: 0 }}><b style={{ fontSize: 18 }}>{s.name}</b><div className="mut">আইডি: {s.sid}</div><div className="mut">ক্লাস {s.classNo} [{d.batch}]</div></div></div></div>
       {/* payment history: a new row appears as soon as the admin saves a payment */}
-      <div className="card tw"><h3>পেমেন্টের হিসাব</h3><table><thead><tr><th>মাস</th><th>টাকা</th><th>তারিখ</th><th>সই</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'ভর্তি ফি' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString(LOCALE)}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">এখনো কোনো পেমেন্ট নেই।</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>বর্তমান ডিউ: {s.due} টাকা</b></p>}</div>
+      <div className="card tw" data-tour="pay"><h3>পেমেন্টের হিসাব</h3><table><thead><tr><th>মাস</th><th>টাকা</th><th>তারিখ</th><th>সই</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'ভর্তি ফি' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString(LOCALE)}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">এখনো কোনো পেমেন্ট নেই।</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>বর্তমান ডিউ: {s.due} টাকা</b></p>}</div>
       <button className="ghost" onClick={() => setIntro(true)} style={{ width: '100%' }}><Ic n="help" /> টিউটোরিয়াল আবার দেখুন</button>
-      <div className="card"><h3>পুশ নোটিফিকেশন</h3><p className="mut" style={{ marginTop: 0 }}>অ্যাপ বন্ধ থাকলেও রেজাল্ট, নোটিস ও পেমেন্টের খবর এই ফোনে পান।</p>
-        {perm === 'unsupported' ? <p className="mut" style={{ margin: 0 }}>এই ব্রাউজারে পুশ নোটিফিকেশন চলে না।</p>
-          : perm === 'denied' ? <p className="risk" style={{ margin: 0 }}>বন্ধ করা আছে — ফোনের সেটিংসে এই অ্যাপের নোটিফিকেশন চালু করুন।</p>
-          : perm === 'granted' ? <>{pushOn ? <span className="chip"><Ic n="check_circle" s={16} /> এই ডিভাইসে চালু আছে</span> : <p className="risk" style={{ margin: 0 }}>অনুমতি দেওয়া আছে, কিন্তু এই ডিভাইস নিবন্ধিত হয়নি{pushMsg ? ': ' + pushMsg : ' yet'}</p>}
-            <div className="row" style={{ marginTop: 10 }}>{pushOn ? <button className="ghost" onClick={testPush}><Ic n="notifications" /> টেস্ট নোটিফিকেশন পাঠান</button> : <button onClick={enablePush}>আবার চেষ্টা করুন</button>}</div></>
-          : <button onClick={enablePush}><Ic n="notifications" /> নোটিফিকেশন চালু করুন</button>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>পাসওয়ার্ড বদলান</h3><input type="password" placeholder="নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('পাসওয়ার্ড বদলানো হয়েছে ✔'); setPw(''); } catch { flash('হয়নি — লগআউট করে আবার লগইন করে চেষ্টা করুন।', 'err'); } }}>বদলান</button></div>
       <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> লগআউট</button>
-      <div className="mut" style={{ textAlign: 'center', marginTop: 20, fontSize: 12 }}>ভার্সন {APP_VERSION}<br />ডেভেলপ করেছে synapsedev</div></>}
+      <div className="mut" style={{ textAlign: 'center', marginTop: 20, fontSize: 12 }}>Version {APP_VERSION}<br />Developed by synapsedev</div></>}
   </Shell>;
 }

@@ -22,7 +22,7 @@ export async function GET(req) {
       .sort((a, b) => (a.type === 'admission') - (b.type === 'admission') || b.month.localeCompare(a.month) || b.date - a.date);
     // remember the last login (the page asks with ?login=1 once per visit)
     if (new URL(req.url).searchParams.get('login')) adminDb.doc(`students/${uid}`).update({ lastLogin: Date.now() }).catch(() => { });
-    const notes = n.filter(x => x.createdAt > fresh).slice(0, 60).map(x => ({ id: x.id, title: x.title || x.text || '', body: x.body || '', link: x.link || '', createdAt: x.createdAt, read: !!ids[x.id] }));
+    const notes = n.filter(x => x.createdAt > fresh && x.createdAt >= (s.createdAt || 0)) /* nothing from before the admission */.slice(0, 60).map(x => ({ id: x.id, title: x.title || x.text || '', body: x.body || '', link: x.link || '', createdAt: x.createdAt, read: !!ids[x.id] }));
     return Response.json({ notes, closed, closedAll, payments, sheets: sh.slice(0, 300).map(x => ({ id: x.id, title: x.title || '', url: x.url || '', createdAt: x.createdAt })) });
   } catch (e) { return err(e); }
 }

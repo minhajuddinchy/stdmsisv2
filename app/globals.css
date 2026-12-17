@@ -88,3 +88,13 @@ input[type=checkbox],input[type=radio]{accent-color:var(--pri);width:20px;height
 @media(max-width:380px){.big{font-size:22px}.wrap{padding-left:10px;padding-right:10px}.brand>div{max-width:38vw}}
 @supports(padding:max(0px)){.wrap{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}
 .vplay{cursor:pointer}
+/* ===== guided tour (Tuni walks through the pages) ===== */
+.tour-block{position:fixed;inset:0;z-index:78}.tour-dim{position:fixed;inset:0;background:rgba(10,21,18,.62);z-index:78;pointer-events:none}
+.tour-hole{position:fixed;z-index:79;border-radius:18px;box-shadow:0 0 0 100vmax rgba(10,21,18,.62);outline:3px solid var(--pri);pointer-events:none;transition:left .3s,top .3s,width .3s,height .3s}
+.tour-bub{position:fixed;z-index:80;left:12px;right:12px;display:flex;gap:8px;align-items:flex-end}.tour-card{margin:0;flex:1;padding:14px 16px}.tour-card b{font-size:17px}.tour-card p{margin:4px 0 10px;color:var(--mut)}
+.hop{display:inline-block;animation:hop .55s ease-out}@keyframes hop{40%{transform:translateY(-16px)}}
+@media(min-width:700px){.tour-bub{left:24px;right:auto;width:min(500px,calc(100vw - 48px))}}
+/* ===== attendance calendar: fits phones AND wide screens (calendar left, summary right) ===== */
+.cal .d{aspect-ratio:1;max-height:none;width:100%}
+.calbox{display:grid;gap:18px}.calmain{width:100%;max-width:520px;margin:0 auto}.calside{display:grid;gap:10px;align-content:start}.calside .lg{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)}.calside .lg b{margin-left:auto;font-size:18px}
+@media(min-width:900px){.calbox{grid-template-columns:minmax(0,520px) minmax(240px,1fr);gap:40px;align-items:start}.calmain{margin:0}}

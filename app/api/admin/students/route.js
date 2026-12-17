@@ -35,7 +35,7 @@ export async function POST(req) {
     await adminDb.doc(`students/${u.uid}`).set({
       sid, name: b.name.trim(), classNo: Number(b.classNo), batchId: b.batchId, phone: b.phone || '', parentPhone: pp,
       fee, admissionFee: adm, discount: disc, firstPaid: first, due: first ? 0 : fee, lastFee: ym, joinMonth: ym, paid: first ? { [ym]: true } : {}, note: b.note || '', discountNote: b.discountNote || '', active: true,
-      progSum: 0, progCount: 0, progress: null, lastPct: null, prevPct: null, createdAt: Date.now() });
+      progSum: 0, progCount: 0, progress: null, lastPct: null, prevPct: null, createdAt: now }); // same moment as the welcome notification, so it is the student's FIRST notice
     // Type 1 (first month paid): admission + first month are both collected now. Type 2: only admission; first month stays in `due`.
     const pay = (amount, type, forMonth) => adminDb.collection('payments').add({ studentUid: u.uid, sid, name: b.name.trim(), amount, type, forMonth: forMonth || null, month: ym, signedBy: cleanSign(email) || 'Admin', createdAt: now });
     if (net > 0) await pay(net, 'admission');

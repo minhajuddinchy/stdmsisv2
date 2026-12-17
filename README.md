@@ -30,3 +30,9 @@ Push needs 3 env vars: NEXT_PUBLIC_FB_VAPID_KEY, NEXT_PUBLIC_FB_SENDER_ID (+ Red
 - Whole interface in Bangla (English words written in Bangla script where people say them that way). Labels live in the pages; tab/day names in `lib/bn.js`.
 - Mascot "Tuni" + first-login tour (`components/Intro.js`), help button for admin, "tutorial again" button in student Profile.
 - Login page video: paste a link in `lib/info.js` -> `LOGIN_VIDEO` (YouTube / Google Drive / .mp4). Empty = hidden.
+
+## v15 (app version 1.1.0)
+- Tuni guided tour walks through the real pages; push-ask popup after login; push card removed from Profile
+- Notices reach a student only from the moment of admission (admission-fee notice is the first one)
+- Student site opens on Home after 12 hours away; keyboard: Enter flow for marks / forms, Esc closes boxes, "/" focuses search
+- Push icons: replace public/badge-96.png and public/icon-monochrome-512.png with a WHITE silhouette of your logo on a transparent background
