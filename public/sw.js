@@ -12,6 +12,6 @@ self.addEventListener('push', e => {
 });
 // tapping a notification opens / focuses the app
 self.addEventListener('notificationclick', e => {
-  e.notification.close(); const url = new URL((e.notification.data && e.notification.data.link) || '/student', self.location.origin).href;
+  e.notification.close(); let u = new URL((e.notification.data && e.notification.data.link) || '/student', self.location.origin); if (u.origin !== self.location.origin) u = new URL('/student', self.location.origin); const url = u.href; // only same-site links
   e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => { for (const w of ws) if (w.url.startsWith(self.location.origin) && 'focus' in w) { w.navigate(url).catch(() => { }); return w.focus(); } return clients.openWindow(url); }));
 });

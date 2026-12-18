@@ -2,7 +2,7 @@ import { randomInt, randomBytes } from 'crypto';
 import { adminDb, adminAuth } from '@/lib/admin';
 async function guard(req) {
   const tok = (req.headers.get('authorization') || '').replace('Bearer ', '');
-  const { uid, email } = await adminAuth.verifyIdToken(tok);
+  const { uid, email } = await adminAuth.verifyIdToken(tok, true);
   if (!(await adminDb.doc(`admins/${uid}`).get()).exists) throw new Error('forbidden');
   return { uid, email };
 }
@@ -11,7 +11,8 @@ const ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';
 const newPw = () => Array.from({ length: 8 }, () => ALPHA[randomInt(ALPHA.length)]).join('');
 // a signature is a NAME: no e-mail domain, no digits
 const cleanSign = t => String(t || '').split('@')[0].replace(/[0-9\u09E6-\u09EF]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
-const fail = e => Response.json({ error: String(e.message) }, { status: 400 });
+const fail = e => Response.json({ error: e.code ? 'অনুরোধটি সম্পন্ন করা যায়নি' : String(e.message) }, { status: 400 }); // never leak internal error text
+const isId = x => typeof x === 'string' && /^[\w-]{1,128}$/.test(x); // ids go into database paths: letters, digits, - and _ only
 const ymBD = () => new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 7);
 
 export async function POST(req) {
@@ -19,7 +20,8 @@ export async function POST(req) {
   try {
     const { email } = await guard(req);
     const b = await req.json();
-    if (!b.name?.trim()) throw new Error('নাম দিন');
+    if (!b.name?.trim() || b.name.length > 80) throw new Error('নাম দিন (৮০ অক্ষরের মধ্যে)');
+    if (!isId(b.batchId)) throw new Error('সঠিক ব্যাচ বাছুন');
     const batch = (await adminDb.doc(`batches/${b.batchId}`).get()).data();
     if (!batch) throw new Error('সঠিক ব্যাচ বাছুন');
     if (batch.classNo !== Number(b.classNo)) throw new Error('এই ব্যাচ ওই ক্লাসের নয়');
@@ -48,7 +50,7 @@ export async function POST(req) {
 export async function PATCH(req) {
   try {
     await guard(req);
-    const { uid, action, active } = await req.json();
+    const { uid, action, active } = await req.json(); if (!isId(uid)) throw new Error('bad request');
     if (!(await adminDb.doc(`students/${uid}`).get()).exists) throw new Error('স্টুডেন্ট পাওয়া যায়নি');
     if (action === 'reset') { const password = newPw(); await adminAuth.updateUser(uid, { password }); return Response.json({ password }); }
     if (action === 'active') { await adminAuth.updateUser(uid, { disabled: !active }); await adminDb.doc(`students/${uid}`).update({ active: !!active }); return Response.json({ ok: true }); }
@@ -59,7 +61,7 @@ export async function PATCH(req) {
 export async function DELETE(req) {
   try {
     await guard(req);
-    const { uid } = await req.json();
+    const { uid } = await req.json(); if (!isId(uid)) throw new Error('bad request');
     if (!(await adminDb.doc(`students/${uid}`).get()).exists) throw new Error('Student not found');
     for (const col of ['scores', 'notifications', 'attendance'] /* payments are kept on purpose: they are part of the accounts */) {
       const snap = await adminDb.collection(col).where('studentUid', '==', uid).get();

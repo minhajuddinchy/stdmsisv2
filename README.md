@@ -36,3 +36,6 @@ Push needs 3 env vars: NEXT_PUBLIC_FB_VAPID_KEY, NEXT_PUBLIC_FB_SENDER_ID (+ Red
 - Notices reach a student only from the moment of admission (admission-fee notice is the first one)
 - Student site opens on Home after 12 hours away; keyboard: Enter flow for marks / forms, Esc closes boxes, "/" focuses search
 - Push icons: replace public/badge-96.png and public/icon-monochrome-512.png with a WHITE silhouette of your logo on a transparent background
+
+## v1.2.0
+- Study timer (background-safe, sound, minutes studied today), install/shortcut button in Profile, home video, header fix, Tuni tour fix (it was re-created on every tab change), security hardening (see SECURITY.md)

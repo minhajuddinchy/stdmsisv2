@@ -13,6 +13,7 @@ import { DAY_BN, LOCALE } from '@/lib/bn';
 import { APP_VERSION, DEV } from '@/lib/info';
 import { Ic } from '@/components/Icon';
 import { dialog } from '@/lib/dialog';
+import { safeUrl, csvCell } from '@/lib/safe';
 const ym = ymBD(), today = dayBD(), CLS = [6, 7, 8, 9, 10], DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const CC = { 6: '#CDE7F0', 7: '#F6EFC8', 8: '#3F7F86', 9: '#D4EBC8', 10: '#E1D5F0' }; // class colours, tuned to the teal theme
 const ink = h => { const n = parseInt(h.slice(1), 16); return .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255) > 150 ? '#161a29' : '#fff'; };
@@ -170,8 +171,8 @@ export default function Admin() {
   // Upload sheet: column 1 = student ID, column 2 = CQ marks (MCQ marks for MCQ-only), column 3 = MCQ marks (only for CQ + MCQ).
   // The spreadsheet reader is loaded only now, so it never slows down the rest of the site.
   const doUpload = safe(async file => {
-    const f = dr || rf; if (!dr) checkForm(rf);
-    const XLSX = await import('xlsx'), wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+    const f = dr || rf; if (!dr) checkForm(rf); if (file.size > 2e6) throw new Error('ফাইলটি ২ MB-এর বেশি বড়');
+    const XLSX = await import('xlsx'), wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); if (data.length > 3000) throw new Error('একসঙ্গে ৩০০০ সারির বেশি নেওয়া যাবে না');
     const bySid = Object.fromEntries(pubS.map(x => [x.sid, x])), nd = dr ? { ...dr, marks: { ...dr.marks }, rows: [...rowsOf(dr)] } : { ...rf, id: doc(collection(db, 'resultDrafts')).id, classNo: +tg.classNo, marks: {}, rows: [] };
     const ok = [], bad = [];
     data.forEach((r, i) => {
@@ -222,6 +223,7 @@ export default function Admin() {
   // ---------- Lecture sheet / Notice ----------
   const publishOther = safe(async () => {
     const now = Date.now(), t = tf(); if (!p.title.trim()) throw new Error('শিরোনাম দিন');
+    if ((p.url && !safeUrl(p.url)) || (p.link && !safeUrl(p.link))) throw new Error('লিংক http:// বা https:// দিয়ে শুরু হতে হবে');
     const note = (title, body = '', link = '') => b => b.set(doc(collection(db, 'notifications')), { studentUid: null, title, body, link, createdAt: now, ...t });
     const ops = []; let pa; // pa = push message for this publish
     if (kind === 'sheet') { ops.push(b => b.set(doc(collection(db, 'sheets')), { title: p.title, url: p.url, createdAt: now, ...t })); ops.push(note(`নতুন লেকচার শিট: ${p.title}`, 'নতুন লেকচার শিট যোগ হয়েছে। "লেকচার শিট" ট্যাব থেকে নামিয়ে নিন।', p.url)); pa = [`নতুন লেকচার শিট: ${p.title}`, 'নতুন লেকচার শিট যোগ হয়েছে।']; }
@@ -233,8 +235,8 @@ export default function Admin() {
     }
     await chunked(ops); const pr = pa ? await push(t.aud, pa[0], pa[1], '/student') : null; audit('publish ' + kind, p.title); setP({ title: '', total: 100, url: '', body: '' }); setCl({ on: false, dates: [], d: '' }); flash(pr?.error ? `পাবলিশ হয়েছে। ফোনে পুশে সমস্যা: ${pr.error}` : `পাবলিশ হয়েছে — স্টুডেন্টরা জানতে পেরেছে${pr ? ` · পুশ গেছে ${pr.ok}টি ডিভাইসে` : ''}`, pr?.error ? 'err' : 'ok');
   });
-  const exportPays = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = fx.pays.map(x => { const st = names[x.studentUid] || {}; return [new Date(x.createdAt).toLocaleDateString(LOCALE), x.sid || st.sid || '', x.name || st.name || '', x.type || 'monthly', x.forMonth || '', x.amount, cleanSign(x.signedBy)].map(q).join(','); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + ['date,id,name,type,for month,amount,signed by', ...rows].join('\n')], { type: 'text/csv' })); a.download = `collections-${fm}.csv`; a.click(); };
-  const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
+  const exportPays = () => { const q = csvCell, rows = fx.pays.map(x => { const st = names[x.studentUid] || {}; return [new Date(x.createdAt).toLocaleDateString(LOCALE), x.sid || st.sid || '', x.name || st.name || '', x.type || 'monthly', x.forMonth || '', x.amount, cleanSign(x.signedBy)].map(q).join(','); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + ['date,id,name,type,for month,amount,signed by', ...rows].join('\n')], { type: 'text/csv' })); a.download = `collections-${fm}.csv`; a.click(); };
+  const exportCSV = safe(async () => { const all = await list(S), h = ['sid', 'name', 'classNo', 'batch', 'phone', 'parentPhone', 'admissionFee', 'fee', 'due', 'active'], q = csvCell; const csv = [h.join(','), ...all.map(s => [s.sid, s.name, s.classNo, bn(s.batchId), s.phone, s.parentPhone, s.admissionFee, s.fee, s.due, s.active].map(q).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `students-${ym}.csv`; a.click(); });
   const sendNote = safe(async () => { const s = await list(query(S, where('sid', '==', nt.sid.trim()), limit(1))); if (!s[0]) throw new Error('এই আইডির কোনো স্টুডেন্ট নেই'); await addDoc(collection(db, 'notifications'), { studentUid: s[0].id, aud: s[0].id, title: nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), body: nt.text, link: '', createdAt: Date.now() }); const pr = await push(s[0].id, nt.title || (nt.text.length > 30 ? nt.text.slice(0, 30) + '…' : nt.text), nt.text); audit('notify', s[0].sid); setNt({ sid: '', text: '' }); flash(`${s[0].name}-কে পাঠানো হয়েছে · ফোনে পুশ: ${pr.ok || 0}টি ডিভাইস${pr.error ? ' — ' + pr.error : pr.tokens ? '' : ' (এই স্টুডেন্ট এখনো নোটিফিকেশন চালু করেনি)'}`, pr.ok ? 'ok' : 'err'); });
   // search by ID, mobile number (student or parent) or name (starts with)
   const search = safe(async e => {
@@ -263,8 +265,7 @@ export default function Admin() {
     <button className="ghost" onClick={safe(async () => { await api('PATCH', { uid: s.id, action: 'active', active: !s.active }); audit('toggle active', s.sid); loadB(); loadS(); setHit(null); })}><Ic n="block" /><span className="lbl">{s.active ? 'নিষ্ক্রিয় করুন' : 'সক্রিয় করুন'}</span></button>
     <button className="ghost" onClick={safe(async () => { if (await dialog.confirm({ title: 'পাসওয়ার্ড রিসেট করবেন?', message: `${s.name}-এর জন্য নতুন পাসওয়ার্ড তৈরি হবে।`, ok: 'রিসেট' })) { const j = await api('PATCH', { uid: s.id, action: 'reset' }); audit('reset password', s.sid); setCr({ s, pw: j.password, reset: true }); } })}><Ic n="lock_reset" /><span className="lbl">পাসওয়ার্ড রিসেট</span></button>
     <button className="danger" onClick={safe(async () => { if (await dialog.confirm({ title: 'স্টুডেন্ট ডিলিট করবেন?', message: `${s.name} ও তার সব তথ্য চিরতরে মুছে যাবে।`, ok: 'ডিলিট', danger: true })) { await api('DELETE', { uid: s.id }); audit('delete student', `${s.sid} ${s.name}`); setHit(null); loadB(); loadS(); } })}><Ic n="delete" /><span className="lbl">ডিলিট</span></button></div></td></tr>)}</tbody></table></div>{!list_.length && <p className="mut">কোনো স্টুডেন্ট পাওয়া যায়নি।</p>}{pager(list_.length, 10, pg, setPg)}</div>;
-  return <Shell title="অ্যাডমিন" right={<button className="icon" aria-label="সাহায্য" onClick={() => setIntro(true)}><Ic n="help" /></button>} tabs={ADMIN_TABS} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
-    {intro && <Intro role="admin" setTab={setTab} onClose={closeIntro} />}
+  return <Shell title="অ্যাডমিন" overlay={intro ? <Intro role="admin" setTab={setTab} onClose={closeIntro} /> : null} right={<button className="icon" aria-label="সাহায্য" onClick={() => setIntro(true)}><Ic n="help" /></button>} tabs={ADMIN_TABS} tab={tab} setTab={setTab} toast={toast} onLogout={() => signOut(auth).then(() => r.push('/login'))}>
     {['overview', 'students', 'attendance', 'routine'].includes(tab) && <div style={{ margin: '12px 0 0' }}>{Pick}</div>}
     {tab === 'overview' && <><div className="card" data-tour="active" style={{ marginTop: 12 }}><span className="mut">সক্রিয় স্টুডেন্ট</span><div className="big">{cnt.active}</div></div><Cards />
       {/* search any student by 6-digit ID */}

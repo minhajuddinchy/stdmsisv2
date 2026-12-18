@@ -11,7 +11,10 @@ import { Mascot } from '@/components/Mascot';
 import Intro from '@/components/Intro';
 import PushAsk from '@/components/PushAsk';
 import { DAY_BN, LOCALE } from '@/lib/bn';
-import { APP_VERSION } from '@/lib/info';
+import { safeUrl } from '@/lib/safe';
+import { APP_VERSION, HOME_VIDEO } from '@/lib/info';
+import LoginVideo from '@/components/LoginVideo';
+import StudyTimer from '@/components/StudyTimer';
 import { Ic } from '@/components/Icon';
 const ym = ymBD();
 // Google Drive share link -> direct download link
@@ -57,18 +60,17 @@ function AttCal({ attMap, routine, closed }) {
       <div className="lg"><i className="dotc g" /> উপস্থিত <b>{P}</b></div><div className="lg"><i className="dotc r" /> অনুপস্থিত <b>{A}</b></div><div className="lg"><i className="dotc b" /> ক্লাস বন্ধ <b>{C}</b></div>
       <div><div className="row" style={{ justifyContent: 'space-between' }}><span className="mut">উপস্থিতির হার</span><b>{rate !== null ? rate + '%' : '—'}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: (rate || 0) + '%' }} /></div></div></aside></div>;
 }
-function Tools() {
-  const [t, setT] = useState(1500), [on, setOn] = useState(false), [todos, setTodos] = useState([]), [v, setV] = useState('');
+function Tools() { // study timer + to-do list
+  const [todos, setTodos] = useState([]), [v, setV] = useState('');
   useEffect(() => { try { setTodos(JSON.parse(localStorage.todos || '[]')); } catch { } }, []);
-  useEffect(() => { if (!on) return; const i = setInterval(() => setT(x => x > 0 ? x - 1 : 0), 1000); return () => clearInterval(i); }, [on]);
   const save = a => { setTodos(a); try { localStorage.todos = JSON.stringify(a); } catch { } };
-  return <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))' }}><div className="card"><h3>পড়ার টাইমার</h3><div className="big">{String(Math.floor(t / 60)).padStart(2, '0')}:{String(t % 60).padStart(2, '0')}</div>
-    <div className="row" style={{ marginTop: 10 }}><button onClick={() => setOn(!on)}>{on ? 'থামান' : 'শুরু'}</button><button className="ghost" onClick={() => { setOn(false); setT(1500); }}>রিসেট</button></div></div>
-    <div className="card"><h3>করণীয় তালিকা</h3><div className="row"><input value={v} onChange={e => setV(e.target.value)} placeholder="নতুন কাজ" onKeyDown={e => e.key === 'Enter' && v && (save([...todos, { t: v, d: false }]), setV(''))} /><button onClick={() => { if (v) { save([...todos, { t: v, d: false }]); setV(''); } }}>যোগ করুন</button></div>
-      {todos.map((o, i) => <label key={i} className="row" style={{ padding: '4px 0' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1 }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={() => save(todos.filter((_, j) => j !== i))}>✕</a></label>)}</div></div>;
+  const add = () => { const t = v.trim().slice(0, 120); if (t) { save([...todos, { t, d: false }]); setV(''); } };
+  return <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', alignItems: 'start' }}><StudyTimer />
+    <div className="card"><h3>করণীয় তালিকা</h3><form className="row" onSubmit={e => { e.preventDefault(); add(); }}><input value={v} onChange={e => setV(e.target.value)} placeholder="নতুন কাজ" style={{ flex: 1 }} /><button>যোগ করুন</button></form>
+      {todos.map((o, i) => <label key={i} className="row" style={{ padding: '6px 0', flexWrap: 'nowrap' }}><input type="checkbox" checked={o.d} onChange={() => save(todos.map((z, j) => j === i ? { ...z, d: !z.d } : z))} /><span style={{ flex: 1, textDecoration: o.d ? 'line-through' : '', opacity: o.d ? .5 : 1, overflowWrap: 'anywhere' }}>{o.t}</span><a style={{ cursor: 'pointer' }} onClick={e => { e.preventDefault(); save(todos.filter((_, j) => j !== i)); }}>✕</a></label>)}</div></div>;
 }
 export default function Student() {
-  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB, 12 * 36e5) /* after 12 hours away the site opens on Home */, [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [perm, setPerm] = useState('default'), [pushOn, setPushOn] = useState(false), [intro, setIntro] = useState(false), [pushAsk, setPushAsk] = useState(null), [pushTried, setPushTried] = useState(false), [pushMsg, setPushMsg] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
+  const r = useRouter(); const [s, setS] = useState(null), [tab, setTab] = useTab('studentTab', 'home', STAB, 12 * 36e5) /* after 12 hours away the site opens on Home */, [d, setD] = useState({ notes: [], scores: [], sheets: [], routine: [], routineAt: 0, closed: [], closedAll: [], pays: [], attMap: {}, att: {}, batch: '' }), [open, setOpen] = useState(false), [seen, setSeen] = useState(0), [rq, setRq] = useState(''), [rm, setRm] = useState(ym), [gm, setGm] = useState(ym), [perm, setPerm] = useState('default'), [pushOn, setPushOn] = useState(false), [intro, setIntro] = useState(false), [inst, setInst] = useState('other'), [instHelp, setInstHelp] = useState(false), [pushAsk, setPushAsk] = useState(null), [pushTried, setPushTried] = useState(false), [pushMsg, setPushMsg] = useState(''), [note, setNote] = useState(null), [err, setErr] = useState(''), [pw, setPw] = useState(''), [toast, setToast] = useState('');
   // notifications, sheets and closed-class dates come from the server (first call also records last login)
   const loadFeed = async first => { const r = await fetch('/api/student/feed' + (first ? '?login=1' : ''), { headers: { Authorization: 'Bearer ' + await auth.currentUser.getIdToken() } }); const j = await r.json(); if (j.error) throw new Error(j.error); setD(x => ({ ...x, notes: j.notes, sheets: j.sheets, closed: j.closed || [], closedAll: j.closedAll || [], pays: j.payments || [] })); };
   const flash = (t, type = 'ok') => { setToast({ msg: t, type }); setTimeout(() => setToast(null), 3500); };
@@ -118,6 +120,13 @@ export default function Student() {
     setPushAsk(perm === 'denied' ? 'denied' : 'ask');
   }, [s, intro, tab, pushTried, pushOn, perm]);
   useEffect(() => { if (perm === 'denied') setPushAsk(a => a ? 'denied' : a); }, [perm]);
+  // can this device install the app / create a home-screen shortcut?
+  useEffect(() => {
+    const std = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone; if (std) { setInst('installed'); return; }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), upd = () => setInst(window.__installPrompt ? 'can' : ios ? 'ios' : 'other'), done = () => setInst('installed');
+    upd(); window.addEventListener('install-ready', upd); window.addEventListener('app-installed', done);
+    return () => { window.removeEventListener('install-ready', upd); window.removeEventListener('app-installed', done); };
+  }, []);
   useEffect(() => { if (s) try { if (!localStorage.getItem('intro_' + s.id)) setIntro(true); } catch { } }, [s]); // first login: show the mascot tour once
   useEffect(() => { if (!s) return; const f = () => document.visibilityState === 'visible' && loadFeed().catch(() => { }); const i = setInterval(f, 90000); window.addEventListener('focus', f); return () => { clearInterval(i); window.removeEventListener('focus', f); }; }, [s]);
   if (!s) return <Skeleton />;
@@ -126,6 +135,7 @@ export default function Student() {
   // today in Bangladesh time -> used to highlight today's routine row
   const bdNow = new Date(Date.now() + 6 * 36e5), ymdBD = bdNow.toISOString().slice(0, 10), todayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][bdNow.getUTCDay()], closedToday = d.closed.includes(ymdBD), todayItems = d.routine.filter(i => i.day === todayName);
   const sm = [...new Set([ym, ...d.scores.map(x => x.month).filter(Boolean)])].sort().reverse(); // months that have exams (for the month pickers)
+  const install = async () => { const ev = window.__installPrompt; if (!ev) return setInstHelp(true); ev.prompt(); const r = await ev.userChoice.catch(() => ({})); window.__installPrompt = null; setInst(r.outcome === 'accepted' ? 'installed' : 'other'); };
   const pushLater = () => { try { sessionStorage.setItem('pushLater', '1'); } catch { } setPushAsk(null); }; // ask again on the next visit
   const closeIntro = () => { setIntro(false); try { localStorage.setItem('intro_' + s.id, '1'); } catch { } };
   const logout = () => signOut(auth).then(() => r.push('/login'));
@@ -135,13 +145,11 @@ export default function Student() {
   const bell = <div className="bellw" data-tour="bell"><button className="icon" aria-label="নোটিফিকেশন" onClick={() => setOpen(!open)}><Ic n="notifications" />{unread > 0 && <i className="badge">{unread}</i>}</button>
     {open && <><div style={{ position: 'fixed', inset: 0, zIndex: 25 }} onClick={() => setOpen(false)} /><div className="card dd"><div className="row" style={{ justifyContent: 'space-between', paddingBottom: 6 }}><b>নোটিফিকেশন</b>{unread > 0 && <a style={{ cursor: 'pointer', color: 'var(--pri)', fontSize: 13 }} onClick={() => markRead(d.notes.map(n => n.id))}><Ic n="done_all" s={16} /> সব পড়া হয়েছে</a>}</div>
       {d.notes.map(n => <p key={n.id} className={n.read ? '' : 'new'} style={{ cursor: 'pointer', fontWeight: n.read ? 400 : 700 }} onClick={() => openNote(n)}>{!n.read && <span className="dot" />}<span className="ntitle">{n.title}</span></p>)}{!d.notes.length && <p className="mut">কোনো নোটিফিকেশন নেই।</p>}</div></>}</div>;
-  return <Shell title={s.name} sub={`ক্লাস ${s.classNo} · ${d.batch} · আইডি ${s.sid}`} right={bell} tabs={STAB} tab={tab} setTab={setTab} toast={toast}> 
-    {intro && <Intro role="student" setTab={setTab} onClose={closeIntro} />}
-    {pushAsk && !intro && <PushAsk mode={pushAsk} msg={pushMsg} onEnable={enablePush} onLater={pushLater} />}
+  return <Shell title={s.name} overlay={<>{intro && <Intro role="student" setTab={setTab} onClose={closeIntro} />}{pushAsk && !intro && <PushAsk mode={pushAsk} msg={pushMsg} onEnable={enablePush} onLater={pushLater} />}</>} sub={`ক্লাস ${s.classNo} · ${d.batch} · আইডি ${s.sid}`} right={bell} tabs={STAB} tab={tab} setTab={setTab} toast={toast}> 
     {err && <div className="card warn"><b>কিছু তথ্য লোড হয়নি ({err}).</b><div className="mut">সমস্যা চলতে থাকলে অ্যাডমিনকে জানান।</div></div>}
-    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => window.open(gd(note.link), '_blank')}><Ic n="open_in_new" s={18} /> লিংক খুলুন</button>}<button className="ghost" onClick={() => setNote(null)}>বন্ধ করুন</button></div></div></div>}
+    {note && <div className="modal" onMouseDown={e => e.target === e.currentTarget && setNote(null)}><div className="card fade"><h3 style={{ overflowWrap: 'anywhere' }}>{linkify(note.title)}</h3><p className="mut">{new Date(note.createdAt).toLocaleString()}</p>{note.body && <p style={{ whiteSpace: 'pre-wrap' }}>{linkify(note.body)}</p>}<div className="row">{note.link && <button onClick={() => { const u = safeUrl(gd(note.link)); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }}><Ic n="open_in_new" s={18} /> লিংক খুলুন</button>}<button className="ghost" onClick={() => setNote(null)}>বন্ধ করুন</button></div></div></div>}
     {tab === 'home' && <>
-      <div className="hero"><Mascot size={60} /><div><b>আসসালামু আলাইকুম, {(s.name || '').split(' ')[0]}!</b><div className="mut">{closedToday ? 'আজ ক্লাস বন্ধ।' : todayItems.length ? 'আজকের ক্লাস: ' + todayItems.map(i => `${i.time} ${i.subject}`).join(', ') : 'আজ কোনো ক্লাস নেই।'}</div></div></div>
+      <div className="hero"><Mascot size={60} /><div><b>হ্যালো, {(s.name || '').split(' ')[0]}!</b><div className="mut">{closedToday ? 'আজ ক্লাস বন্ধ।' : todayItems.length ? 'আজকের ক্লাস: ' + todayItems.map(i => `${i.time} ${i.subject}`).join(', ') : 'আজ কোনো ক্লাস নেই।'}</div></div></div>
       {s.due > 0 && <div className="card warn"><b>ডিউ আছে: {s.due} টাকা</b><div className="mut">অনুগ্রহ করে মাসের ৬ তারিখের মধ্যে পরিশোধ করুন।</div></div>}
       {closedToday && <div className="card" style={{ background: '#FCE2E2', color: '#161a29' }}><b><Ic n="event_busy" /> আজ ক্লাস বন্ধ</b></div>}
       {/* routine first: today's row is green (#50D4A2), red (#FCE2E2) when class is closed */}
@@ -151,7 +159,8 @@ export default function Student() {
         {d.closed.length > 0 && <p style={{ marginBottom: 0 }}><Ic n="event_busy" s={18} /> ক্লাস বন্ধ: {d.closed.map(x => new Date(x + 'T00:00:00Z').toLocaleDateString(LOCALE, { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })).join(', ')}</p>}
         {d.routineAt > 0 && <p className="mut" style={{ marginBottom: 0 }}>শেষ আপডেট: {new Date(d.routineAt).toLocaleDateString(LOCALE, { day: '2-digit', month: 'short', year: 'numeric' })}</p>}</div>
       <div className="card stats"><div><div className="mut">এই মাসের গড়</div><div className="big">{avg !== null ? avg + '%' : '—'}</div></div><div><div className="mut">অ্যাটেনডেন্স</div><div className="big">{days.length ? `${pres}/${days.length}` : '—'}</div></div><div><div className="mut">ডিউ</div><div className="big">{s.due || 0}</div></div></div>
-      <div className="card" data-tour="graph"><div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 style={{ margin: 0 }}>মাসিক পারফরম্যান্স</h3><select value={gm} onChange={e => setGm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div><Graph items={d.scores.filter(x => x.month === gm)} /></div></>}
+      <div className="card" data-tour="graph"><div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 style={{ margin: 0 }}>মাসিক পারফরম্যান্স</h3><select value={gm} onChange={e => setGm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div><Graph items={d.scores.filter(x => x.month === gm)} /></div>
+      <LoginVideo url={HOME_VIDEO} /></>}
     {tab === 'results' && (() => { const list = d.scores.filter(x => x.month === rm).sort((a, b) => sdate(a).localeCompare(sdate(b)) || a.createdAt - b.createdAt); return <>
       <div className="row" style={{ margin: '12px 0', justifyContent: 'space-between' }}><b>পরীক্ষার রেজাল্ট</b><select data-tour="rmonth" value={rm} onChange={e => setRm(e.target.value)} style={{ margin: 0 }}>{sm.map(m => <option key={m} value={m}>{mLabel(m)}</option>)}</select></div>
       {list.map((x, i) => <div key={x.id} className="card">
@@ -162,7 +171,7 @@ export default function Student() {
       {!list.length && <div className="card mut">এই মাসে কোনো পরীক্ষা হয়নি।</div>}</>; })()}
     {tab === 'attendance' && <div className="card"><AttCal attMap={d.attMap} routine={d.routine} closed={d.closedAll} /></div>}
     {tab === 'resources' && <div className="card"><h3>লেকচার শিট</h3><input data-tour="rsearch" placeholder="লেকচার শিট খুঁজুন…" value={rq} onChange={e => setRq(e.target.value)} style={{ width: '100%' }} />
-      {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={gd(x.url)} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
+      {d.sheets.filter(x => x.title.toLowerCase().includes(rq.toLowerCase())).map(x => <a key={x.id} href={safeUrl(gd(x.url)) || undefined} download target="_blank" rel="noreferrer" className="row" style={{ justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--bd)', color: 'inherit', textDecoration: 'none' }}><span className="row" style={{ flexWrap: 'nowrap' }}><Ic n="description" />{x.title}</span><span className="mut">{new Date(x.createdAt).toLocaleDateString()} <Ic n="download" s={18} /></span></a>)}
       {!d.sheets.length && <p className="mut">এখনো কিছু নেই।</p>}</div>}
     {tab === 'tools' && <Tools />}
     {tab === 'profile' && <>
@@ -170,6 +179,9 @@ export default function Student() {
       {/* payment history: a new row appears as soon as the admin saves a payment */}
       <div className="card tw" data-tour="pay"><h3>পেমেন্টের হিসাব</h3><table><thead><tr><th>মাস</th><th>টাকা</th><th>তারিখ</th><th>সই</th></tr></thead><tbody>{d.pays.map((x, i) => <tr key={i}><td>{x.type === 'admission' ? 'ভর্তি ফি' : mLabel(x.month)}</td><td>{x.amount}</td><td>{new Date(x.date).toLocaleDateString(LOCALE)}</td><td>{x.sign || '—'}</td></tr>)}</tbody></table>{!d.pays.length && <p className="mut">এখনো কোনো পেমেন্ট নেই।</p>}{s.due > 0 && <p style={{ marginBottom: 0 }}><b>বর্তমান ডিউ: {s.due} টাকা</b></p>}</div>
       <button className="ghost" onClick={() => setIntro(true)} style={{ width: '100%' }}><Ic n="help" /> টিউটোরিয়াল আবার দেখুন</button>
+      <div className="card"><h3>অ্যাপ ইনস্টল</h3><p className="mut" style={{ marginTop: 0 }}>ফোনের হোম স্ক্রিনে শর্টকাট বানিয়ে অ্যাপের মতো সরাসরি খুলুন।</p>
+        {inst === 'installed' ? <span className="chip"><Ic n="check_circle" s={16} /> অ্যাপ ইনস্টল করা আছে</span> : <button onClick={install}><Ic n="download" /> ডাউনলোড / শর্টকাট বানান</button>}
+        {instHelp && inst !== 'installed' && <p className="mut" style={{ marginBottom: 0 }}>{inst === 'ios' ? 'Safari-তে নিচের Share (⬆) বাটন চাপুন → "Add to Home Screen"।' : 'ব্রাউজারের মেনু (⋮) খুলুন → "Install app" অথবা "Add to Home screen" চাপুন।'}</p>}</div>
       <div className="card" style={{ maxWidth: 400 }}><h3>পাসওয়ার্ড বদলান</h3><input type="password" placeholder="নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" value={pw} onChange={e => setPw(e.target.value)} style={{ width: '100%' }} /><button disabled={pw.length < 6} onClick={async () => { try { await updatePassword(auth.currentUser, pw); flash('পাসওয়ার্ড বদলানো হয়েছে ✔'); setPw(''); } catch { flash('হয়নি — লগআউট করে আবার লগইন করে চেষ্টা করুন।', 'err'); } }}>বদলান</button></div>
       <button className="danger" onClick={logout} style={{ width: '100%' }}><Ic n="logout" /> লগআউট</button>
       <div className="mut" style={{ textAlign: 'center', marginTop: 20, fontSize: 12 }}>Version {APP_VERSION}<br />Developed by synapsedev</div></>}

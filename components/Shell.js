@@ -25,7 +25,7 @@ export function Theme() {
   return <button className="icon" aria-label="থিম বদলান" onClick={() => { const n = t === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = n; try { localStorage.theme = n; } catch { } setT(n); }}><Ic n={t === 'dark' ? 'light_mode' : 'dark_mode'} /></button>;
 }
 // Page frame: header, tabs (top bar on desktop, hamburger drawer on phones/tablets) and toast
-export function Shell({ title, sub, right, tabs, tab, setTab, onLogout, toast, children }) {
+export function Shell({ title, sub, right, tabs, tab, setTab, onLogout, toast, overlay, children }) {
   const [menu, setMenu] = useState(false);
   useEffect(() => { // lock page scroll while the drawer is open, close it with Esc
     document.body.style.overflow = menu ? 'hidden' : ''; const k = e => e.key === 'Escape' && setMenu(false);
@@ -38,7 +38,7 @@ export function Shell({ title, sub, right, tabs, tab, setTab, onLogout, toast, c
     <div className="row" style={{ flexWrap: 'nowrap' }}>{right}<Theme />{onLogout && <button className="ghost" onClick={onLogout} aria-label="লগআউট"><Ic n="logout" /><span className="lbl">লগআউট</span></button>}</div></header>
     {tabs && <nav className="tabs">{items('tab')}</nav>}
     {tabs && <><div className={'scrim' + (menu ? ' open' : '')} onClick={() => setMenu(false)} /><aside className={'drawer' + (menu ? ' open' : '')} aria-hidden={!menu}><div className="drawer-h"><span className="logo">S</span><b>{title}</b><button className="icon" aria-label="মেনু বন্ধ করুন" onClick={() => setMenu(false)}><Ic n="close" /></button></div><nav>{items('dtab')}</nav></aside></>}
-    <main key={tab} className="fade">{children}</main>
+    <main key={tab} className="fade">{children}</main>{overlay}
     {toast && <div className={'toast ' + (toast.type || 'ok')} role="status"><Ic n={toast.type === 'err' ? 'error' : 'check_circle'} /><span>{toast.msg ?? toast}</span></div>}</div>;
 }
 export const Skeleton = () => <div className="wrap"><div className="sk" /><div className="sk" /><div className="sk" /></div>;

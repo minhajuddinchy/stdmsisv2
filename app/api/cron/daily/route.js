@@ -3,7 +3,7 @@ import { sendSMS, T } from '@/lib/sms';
 import { pushTo } from '@/lib/push';
 import { FieldValue } from 'firebase-admin/firestore';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { randomBytes } from 'crypto';
+import { randomBytes, timingSafeEqual } from 'crypto';
 export const maxDuration = 60;
 const ymOf = ts => new Date(ts + 6 * 36e5).toISOString().slice(0, 7);
 const addM = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
@@ -13,7 +13,9 @@ const smsOk = r => /"response_code"\s*:\s*202/.test(String(r));
 async function pool(items, n, fn, alive) { for (let i = 0; i < items.length; i += n) { if (!alive()) return false; await Promise.all(items.slice(i, i + n).map(fn)); } return true; }
 
 export async function GET(req) {
-  if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return new Response('unauthorized', { status: 401 });
+  // the secret must exist (an empty/unset CRON_SECRET must never let anyone in) and is compared in constant time
+  const want = Buffer.from('Bearer ' + (process.env.CRON_SECRET || '')), got = Buffer.from(req.headers.get('authorization') || '');
+  if ((process.env.CRON_SECRET || '').length < 16 || want.length !== got.length || !timingSafeEqual(want, got)) return new Response('unauthorized', { status: 401 });
   const t0 = Date.now(), alive = () => Date.now() - t0 < 45000;
   const bd = new Date(Date.now() + 6 * 36e5), day = bd.getUTCDate(), ym = bd.toISOString().slice(0, 7), ymd = bd.toISOString().slice(0, 10);
   const lastDay = new Date(Date.UTC(bd.getUTCFullYear(), bd.getUTCMonth() + 1, 0)).getUTCDate();

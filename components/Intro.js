@@ -4,7 +4,7 @@ import { Mascot } from './Mascot';
 // Guided tour: Tuni walks through the REAL pages — it switches the tab, scrolls to a part of the screen and highlights it.
 // step = [tab, selector, title, text]. selector 'nav' = the menu (hamburger on phones, tab bar on desktop); null = nothing highlighted.
 const STUDENT = [
-  ['home', null, 'আসসালামু আলাইকুম!', 'আমি টুনি। চলো, আমার সঙ্গে পুরো সাইটটা ঘুরে দেখি।'],
+  ['home', null, 'হ্যালো!', 'আমি টুনি। চলো, আমার সঙ্গে পুরো সাইটটা ঘুরে দেখি।'],
   ['home', 'nav', 'মেনু', 'এখান থেকে সব পেজে যাওয়া যায় — হোম, রেজাল্ট, অ্যাটেনডেন্স, লেকচার শিট, টুলস আর প্রোফাইল।'],
   ['home', '[data-tour=routine]', 'ক্লাস রুটিন', 'আজকের ক্লাস সবুজ রঙে দেখাবে। ক্লাস বন্ধ থাকলে লাল।'],
   ['home', '[data-tour=graph]', 'মাসিক পারফরম্যান্স', 'প্রতিটা পরীক্ষার নম্বর (শতাংশে) তারিখ ধরে দেখো। আগের মাসের জন্য মাস বদলাও।'],
@@ -50,6 +50,6 @@ export default function Tour({ role, setTab, onClose }) {
       <span key={i} className="hop"><Mascot size={64} /></span>
       <div className="card tour-card"><b>{title}</b><p>{text}</p>
         <div className="dots" aria-hidden="true">{steps.map((_, k) => <i key={k} className={k === i ? 'on' : ''} />)}</div>
-        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><button className="ghost" onClick={finish}>বাদ দিন</button>
-          <div className="row" style={{ flexWrap: 'nowrap' }}>{i > 0 && <button className="ghost" onClick={() => go(-1)}>আগের</button>}<button autoFocus onClick={() => last ? finish() : go(1)}>{last ? 'শেষ' : 'পরের ধাপ'}</button></div></div></div></div></>;
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><button className="ghost" onClick={finish}>ক্লোজ!</button>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>{i > 0 && <button className="ghost" onClick={() => go(-1)}>আগের</button>}<button autoFocus onClick={() => last ? finish() : go(1)}>{last ? 'শেষ' : 'নেক্সট'}</button></div></div></div></div></>;
 }
